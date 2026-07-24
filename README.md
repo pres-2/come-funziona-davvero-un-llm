@@ -40,11 +40,22 @@ Ogni file inizia con una mini-TOC che linka direttamente ai capitoli che contien
 
 Il file [`mappa-contenuti-llm.md`](mappa-contenuti-llm.md) analizza capitolo per capitolo cosa manca ancora per una comprensione matematica completa (ALiBi, RAG, LoRA/QLoRA, multimodalità, agenti, e altro), con priorità indicative. Utile se vuoi contribuire.
 
+## Continuare il lavoro con un agente
+
+La cartella [`handoff/`](handoff/) contiene tutto il necessario per riprendere il lavoro senza aver seguito la conversazione originale:
+
+- [`handoff/riepilogo-conversazione.md`](handoff/riepilogo-conversazione.md) — cronologia di come si è arrivati allo stato attuale, decisioni prese e perché, i numeri di riferimento del modello giocattolo
+- [`handoff/convenzioni-e-pipeline.md`](handoff/convenzioni-e-pipeline.md) — come sono fatte tabelle, barre, diagrammi SVG e palette colori; bug già trovati e corretti
+- [`handoff/build-tools/`](handoff/build-tools/) — gli script Python usati per generare i contenuti, come riferimento
+
+Il file [`CLAUDE.md`](CLAUDE.md) alla radice viene letto automaticamente da Claude Code all'apertura del progetto e riassume le regole da rispettare.
+
 ## Struttura del repository
 
 ```
 .
 ├── README.md                    questo file
+├── CLAUDE.md                    letto automaticamente da Claude Code all'apertura
 ├── mappa-contenuti-llm.md       analisi dei contenuti mancanti/proponibili
 ├── capitoli/                    8 file markdown, un file per macro-parte
 │   ├── 00-prerequisiti-matematici.md
@@ -55,11 +66,15 @@ Il file [`mappa-contenuti-llm.md`](mappa-contenuti-llm.md) analizza capitolo per
 │   ├── 05-far-girare-il-modello.md
 │   ├── 06-domande-difficili-e-codice.md
 │   └── 07-valutazione-limiti-e-glossario.md
-└── assets/
-    └── diagrams/                14 diagrammi SVG standalone, colori fissi
-        ├── scatola-nera.svg
-        ├── blocco-transformer.svg
-        └── ...
+├── assets/
+│   └── diagrams/                14 diagrammi SVG standalone, colori fissi
+│       ├── scatola-nera.svg
+│       ├── blocco-transformer.svg
+│       └── ...
+└── handoff/                     per riprendere il lavoro senza il contesto originale
+    ├── riepilogo-conversazione.md
+    ├── convenzioni-e-pipeline.md
+    └── build-tools/             script Python di riferimento
 ```
 
 Le formule matematiche usano la sintassi LaTeX (`$$...$$` per display, `` $...$ `` inline), renderizzata nativamente da GitHub. Tabelle, calcoli passo-passo e diagrammi di flusso sono Markdown puro (GFM); i diagrammi strutturali (il blocco Transformer, MoE, il flusso prefill/decode, i parallelismi, ecc.) sono file SVG standalone in `assets/diagrams/`.
