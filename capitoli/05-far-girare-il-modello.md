@@ -2,6 +2,222 @@
 
 ---
 
+# Parte IV — Far girare il modello
+
+Inferenza (prefill/decode), le ottimizzazioni pratiche, e l'infrastruttura hardware e distribuita.
+
+**In questo file:**
+
+- [18. Inferenza: cosa succede quando scrivi un prompt](#18-inferenza-cosa-succede-quando-scrivi-un-prompt)
+- [19. Ottimizzazioni pratiche dell'inferenza](#19-ottimizzazioni-pratiche-dellinferenza)
+- [20. Infrastruttura: l'hardware e il calcolo distribuito](#20-infrastruttura-lhardware-e-il-calcolo-distribuito)
+
+---
+
+## 18. Inferenza: cosa succede quando scrivi un prompt
+
+Ora mettiamo tutto insieme e seguiamo un prompt reale, passo dopo passo.
+
+**Prompt:** `"La capitale della Francia è"`
+
+---
+
+### 18.1 Prefill e decode: i due regimi
+
+Prima di seguire l'esempio, va chiarita una distinzione che spiega gran parte del comportamento pratico degli LLM: la generazione avviene in **due fasi con caratteristiche computazionali opposte**.
+
+![Due regimi opposti. Il prefill è limitato dal calcolo, il secondo dalla banda di memoria — da qui quasi tutte le scelte di ottimizzazione e prezzo.](../assets/diagrams/prefill-vs-decode.svg)
+
+*Due regimi opposti. Il prefill è limitato dal calcolo, il decode dalla banda di memoria — da qui quasi tutte le scelte di ottimizzazione e prezzo.*
+
+#### Prefill
+
+Elaborazione del prompt. Tutti i token dell'input vengono processati **contemporaneamente**, in un unico forward pass, sfruttando la maschera causale che permette di calcolare tutte le posizioni in parallelo mantenendo la correttezza.
+
+Le matrici in gioco sono grandi (`[T, d] × [d, d]`), la GPU lavora a pieno regime. È una fase **compute-bound**: il limite sono i FLOP disponibili.
+
+#### Decode
+
+Generazione. Si produce **un token alla volta**, e ogni token dipende dal precedente — è irriducibilmente sequenziale.
+
+Qui la matrice è degenere: un solo vettore `[1, d]` moltiplicato per i pesi. Il calcolo è banale, ma per farlo bisogna comunque **leggere dalla memoria l'intero modello** — decine di GB di pesi — per produrre un singolo token. È una fase **memory-bandwidth-bound**: il limite è quanto velocemente si spostano i dati dalla VRAM ai core, non quanti calcoli si sanno fare.
+
+| | Prefill | Decode |
+|---|---|---|
+| Token processati | tutti insieme | uno alla volta |
+| Parallelizzabile | sì | no |
+| Collo di bottiglia | calcolo (FLOP) | banda di memoria |
+| Utilizzo GPU | alto (>50%) | basso (spesso <10%) |
+| Metrica associata | TTFT — *time to first token* | TPOT — *time per output token* |
+| Scala con | lunghezza del prompt | lunghezza dell'output |
+
+#### Perché questa distinzione conta davvero
+
+Spiega diverse cose che si osservano usando un LLM:
+
+- **La prima parola tarda, poi il testo scorre fluido.** Il ritardo iniziale è il prefill; il flusso successivo è il decode.
+- **Un prompt lunghissimo rallenta l'avvio ma non la velocità di scrittura.** Sono due fasi distinte.
+- **Il prezzo dei token di input è inferiore a quello dei token di output.** L'input si elabora in parallelo, l'output no: costa strutturalmente di più.
+- **Il batching è essenziale.** Poiché il decode è limitato dalla memoria e non dal calcolo, servire 32 richieste insieme costa quasi quanto servirne una: si legge il modello una volta sola per tutte. È la ragione economica per cui l'inferenza si serve in batch.
+- **La quantizzazione accelera moltissimo il decode.** Dimezzare i byte dei pesi dimezza il tempo di lettura — attacca esattamente il collo di bottiglia.
+- **Lo speculative decoding funziona** proprio perché *verificare* k token è compute-bound e parallelizzabile, mentre generarli uno a uno è memory-bound. Si converte lavoro sequenziale in lavoro parallelo.
+
+---
+
+### Fase A — Prefill (elaborazione del prompt)
+
+Tutti i token del prompt vengono processati **in un colpo solo, in parallelo**.
+
+**Passo 1 — Tokenizzazione**
+
+**"La"** _2361_ → **" capitale"** _18453_ → **" della"** _3037_ → **" Francia"** _25516_ → **" è"** _1122_
+
+> 💡 Il prompt tokenizzato. L'ultima posizione è quella che produrrà la predizione.
+
+
+
+**Passo 2 — Embedding**
+Ogni ID diventa un vettore leggendo la riga corrispondente di `E`. Ottieni una matrice `[5, 4096]`.
+
+**Passo 3 — Posizione**
+RoPE ruota le componenti di query e key in base all'indice di posizione.
+
+**Passo 4 — Attraversamento dei blocchi**
+
+Per ciascuno degli N blocchi:
+
+
+> **RMSNorm sui vettori**
+> ↓
+> **proietta in Q, K, V**
+> ↓
+> **punteggi QKᵀ/√d_k**
+> ↓
+> **maschera causale**
+> ↓
+> **softmax → pesi**
+> ↓
+> **media pesata dei V**
+> ↓
+> **salva K, V nella cache** — per il prossimo token
+> ↓
+> **somma residua**
+> ↓
+> **RMSNorm**
+> ↓
+> **feed-forward** — espandi → SwiGLU → comprimi
+> ↓
+> **somma residua**
+
+> 💡 Ripetuto per ciascuno degli N blocchi.
+
+
+
+**Cosa succede qualitativamente, strato per strato**
+
+Non c'è una divisione netta, ma le analisi di interpretabilità indicano una progressione approssimativa:
+
+| Profondità | Tipo di elaborazione |
+|---|---|
+| **Strati iniziali** | Caratteristiche superficiali: ricomposizione dei token in parole, categoria grammaticale, identità lessicale |
+| **Strati intermedi** | Struttura sintattica, risoluzione dei riferimenti, recupero di fatti dal FFN, costruzione del significato di frase |
+| **Strati finali** | Consolidamento verso la predizione: la rappresentazione si allinea allo spazio del vocabolario |
+
+Per il nostro esempio, da qualche parte negli strati intermedi il vettore associato a `" è"` avrà raccolto — via attention — l'informazione da `" capitale"` e `" Francia"`, e il FFN avrà attivato i circuiti che codificano il fatto geografico.
+
+**Passo 5 — Logit e softmax**
+
+L'ultimo vettore (posizione 5) viene proiettato su `[V]` e normalizzato:
+
+
+| | valore | |
+| --- | ---: | :--- |
+| " Parigi" | `0.890` | `█████████████░`  |
+| " la" | `0.030` | `░░░░░░░░░░░░░░`  |
+| " una" | `0.020` | `░░░░░░░░░░░░░░`  |
+
+
+
+---
+
+### Fase B — Decoding (generazione token per token)
+
+Ora si sceglie un token e lo si aggiunge alla sequenza. Poi si ripete. Questa fase è memory-intensive: si genera **un token per volta**, quindi è intrinsecamente sequenziale.
+
+#### Le strategie di campionamento
+
+**Greedy** — prendi sempre il token con probabilità massima. Deterministico, ma tende a testo ripetitivo e piatto.
+
+**Temperature** — si riscalano i logit prima della softmax:
+
+$$P_i = \frac{e^{z_i/T}}{\sum_j e^{z_j/T}}$$
+
+- `T < 1` → distribuzione più appuntita, output più prevedibile e conservativo
+- `T = 1` → distribuzione originale del modello
+- `T > 1` → distribuzione più piatta, output più vario e imprevedibile
+
+**Top-k** — considera solo i k token più probabili, azzera il resto, rinormalizza. Impedisce di pescare code assurde.
+
+**Top-p (nucleus)** — considera il più piccolo insieme di token la cui probabilità cumulata raggiunge `p` (es. 0,9). Adattivo: quando il modello è sicuro considera pochi token, quando è incerto ne considera molti. È la scelta più usata.
+
+**Repetition penalty** — riduce i logit dei token già emessi, per contrastare i loop.
+
+#### Il ciclo
+
+
+| contesto | token generato |
+| --- | --- |
+| `La capitale della Francia è` | **" Parigi"** |
+| `La capitale della Francia è Parigi` | **","** |
+| `…Parigi,` | **" situata"** |
+| `…` | `⟨eos⟩` → stop |
+
+> 💡 Ogni token generato rientra nell'input per generare il successivo. È l'autoregressione.
+
+
+
+Si termina al token speciale di fine sequenza, al raggiungimento del limite di lunghezza, o su una stop-sequence definita dall'applicazione.
+
+---
+
+---
+
+## 19. Ottimizzazioni pratiche dell'inferenza
+
+### KV cache
+
+**Il problema.** Per generare il token 101 servono le Key e Value dei token 1–100. Ricalcolarle a ogni passo significa ripetere lo stesso lavoro migliaia di volte.
+
+**La soluzione.** Si memorizzano K e V di ogni token in ogni strato. Al passo successivo si calcolano solo quelli del token nuovo.
+
+**Il costo.** La memoria cresce linearmente col contesto:
+
+$$\text{memoria} = 2 \times N_{\text{strati}} \times T \times d_{kv} \times \text{byte per elemento}$$
+
+Per un modello da 70B con contesto lungo, questo arriva facilmente a decine di GB — spesso più dei pesi del modello stessi. È il motivo per cui esistono GQA e MQA (§6).
+
+### FlashAttention
+
+La matrice di attention `[T, T]` per T = 32.000 avrebbe un miliardo di elementi. Scriverla e rileggerla dalla memoria della GPU è il vero collo di bottiglia — non i FLOP.
+
+FlashAttention riorganizza il calcolo a blocchi che stanno nella memoria veloce on-chip (SRAM), calcolando la softmax in modo incrementale. **Non materializza mai la matrice completa.** Stesso risultato matematico, molte volte più veloce e con memoria lineare in T.
+
+### Quantizzazione
+
+Ridurre la precisione numerica dei pesi: da fp16 (16 bit) a int8 o int4. Un modello da 70B passa da ~140 GB a ~35 GB in int4, con perdita di qualità contenuta se si usano schemi accorti (GPTQ, AWQ, che preservano i pesi più sensibili).
+
+### Speculative decoding
+
+Un modello piccolo e veloce propone k token; il modello grande li verifica tutti **in un unico forward pass** (verificare è parallelizzabile, generare no). I token corretti si accettano in blocco, dal primo errore si riparte. Risultato identico al decoding normale, ma 2–3× più veloce.
+
+### Continuous batching
+
+Servire più richieste insieme sfrutta meglio la GPU. Invece di aspettare che l'intero batch finisca, le sequenze completate escono e nuove richieste entrano immediatamente negli slot liberi. È il meccanismo alla base di server come vLLM.
+
+---
+
+---
+
 ## 20. Infrastruttura: l'hardware e il calcolo distribuito
 
 Questa sezione risponde alle domande "come si addestra davvero", "perché servono migliaia di GPU", "cosa succede quando la memoria non basta".
@@ -38,11 +254,9 @@ Nessuna GPU può contenere un modello frontiera. Le strategie si combinano.
 
 Ogni GPU ha una **copia completa** del modello e processa un mini-batch diverso. Dopo il backward, i gradienti vengono mediati con un **all-reduce**.
 
-```
-GPU 0: modello completo + batch A ─┐
-GPU 1: modello completo + batch B ─┼─→ all-reduce gradienti → stesso update
-GPU 2: modello completo + batch C ─┘
-```
+![I tre parallelismi principali. Regola pratica: TP dove la banda è massima, PP dove è minima, DP per il resto.](../assets/diagrams/parallelismo.svg)
+
+*I tre parallelismi principali. Regola pratica: TP dove la banda è massima, PP dove è minima, DP per il resto.*
 
 - **Comunicazione:** `2 × N` byte per passo (ring all-reduce), indipendente dal numero di GPU
 - **Limite:** ogni GPU deve contenere modello + ottimizzatore (16 byte/parametro). Impossibile oltre ~3B parametri su una H100 da 80 GB.

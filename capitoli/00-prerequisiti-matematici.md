@@ -2,6 +2,8 @@
 
 ---
 
+# Parte 0 — Prerequisiti matematici
+
 ## 0. Prerequisiti matematici
 
 Il resto della guida usa vettori, derivate e probabilità come strumenti quotidiani. Se questi concetti ti sono già familiari, salta pure alla sezione 1. Se invece vuoi partire davvero da zero, questi tre blocchi bastano per seguire ogni formula del resto del testo — non serve altro.
