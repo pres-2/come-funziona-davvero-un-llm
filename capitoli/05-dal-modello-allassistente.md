@@ -2,18 +2,18 @@
 
 ---
 
-# Parte III — Dal modello all'assistente
+# Parte 4 — Dal modello all'assistente
 
 SFT e RLHF, e i modelli di ragionamento (test-time compute, DeepSeek-R1, GRPO).
 
 **In questo file:**
 
-- [16. Dopo il pre-training: SFT e RLHF](#16-dopo-il-pre-training-sft-e-rlhf)
-- [17. I reasoning model: ragionare al momento dell'inferenza](#17-i-reasoning-model-ragionare-al-momento-dellinferenza)
+- [4.1 Dopo il pre-training: SFT e RLHF](#41-dopo-il-pre-training-sft-e-rlhf)
+- [4.2 I reasoning model: ragionare al momento dell'inferenza](#42-i-reasoning-model-ragionare-al-momento-dellinferenza)
 
 ---
 
-## 16. Dopo il pre-training: SFT e RLHF
+## 4.1 Dopo il pre-training: SFT e RLHF
 
 Un modello pre-addestrato sa completare testo, ma non è ancora un assistente. Chiedendogli "Come si fa il pane?" potrebbe rispondere con altre domande simili — perché nei dati del web le domande spesso compaiono in liste di domande.
 
@@ -97,7 +97,7 @@ Le annotazioni umane sono il collo di bottiglia economico. **RLAIF** sostituisce
 
 ---
 
-## 17. I reasoning model: ragionare al momento dell'inferenza
+## 4.2 I reasoning model: ragionare al momento dell'inferenza
 
 Fino a metà 2024, migliorare un LLM significava una cosa sola: **train-time compute**. Più parametri, più token, più FLOP in addestramento. Poi è emerso un secondo asse, ortogonale al primo: far "pensare più a lungo" il modello **durante l'inferenza**.
 
@@ -105,7 +105,7 @@ Il cambio di prospettiva è netto. Invece di insegnare al modello *cosa* rispond
 
 ---
 
-### 17.1 Perché è nato: i rendimenti decrescenti
+### 4.2.1 Perché è nato: i rendimenti decrescenti
 
 Le scaling law sono **leggi di potenza**: la performance migliora come `C^α` con α piccolo. Su scala log-log è una retta, il che è incoraggiante, ma significa che ogni miglioramento incrementale costa un ordine di grandezza in più.
 
@@ -117,7 +117,7 @@ L'evidenza empirica è che anche il test-time compute segue una scaling law, e c
 
 ---
 
-### 17.2 Le due famiglie di tecniche
+### 4.2.2 Le due famiglie di tecniche
 
 Tutto ciò che si fa in questo spazio ricade in due categorie:
 
@@ -131,7 +131,7 @@ Tutto ciò che si fa in questo spazio ricade in due categorie:
 
 ---
 
-### 17.3 I verificatori: ORM e PRM
+### 4.2.3 I verificatori: ORM e PRM
 
 Due tipi, con differenza cruciale:
 
@@ -147,7 +147,7 @@ Il PRM permette di **potare presto** i rami di ragionamento sbagliati, invece di
 
 ---
 
-### 17.4 Le tecniche di ricerca, dalla più semplice alla più complessa
+### 4.2.4 Le tecniche di ricerca, dalla più semplice alla più complessa
 
 #### Majority voting (self-consistency)
 
@@ -201,7 +201,7 @@ Il secondo termine è grande per i nodi poco visitati: garantisce che non si res
 
 ---
 
-### 17.5 Modificare la distribuzione: da prompting a training
+### 4.2.5 Modificare la distribuzione: da prompting a training
 
 #### Via prompt
 
@@ -245,7 +245,7 @@ Il passaggio con l'hint (**rationalization**) è la parte astuta: recupera segna
 
 ---
 
-### 17.6 DeepSeek-R1: il caso di studio
+### 4.2.6 DeepSeek-R1: il caso di studio
 
 Vale la pena seguirlo nel dettaglio perché è aperto, documentato, e mostra scelte controintuitive.
 
@@ -308,7 +308,7 @@ Risultato controintuitivo ma robusto: **distillare un modello piccolo da uno gra
 
 ---
 
-### 17.7 Cosa cambia, in pratica
+### 4.2.7 Cosa cambia, in pratica
 
 **Per chi usa questi modelli:**
 
@@ -319,7 +319,7 @@ Risultato controintuitivo ma robusto: **distillare un modello piccolo da uno gra
 
 **Per l'infrastruttura:**
 
-- La fase di decode diventa dominante — e il decode è memory-bound (§14.5). Ottimizzarla vale ancora di più.
+- La fase di decode diventa dominante — e il decode è memory-bound (§3.2.5). Ottimizzarla vale ancora di più.
 - Il continuous batching diventa essenziale: le generazioni hanno lunghezze enormemente variabili
 - Il prefix caching aiuta poco (i ragionamenti sono unici); la banda di memoria diventa il vincolo primario
 

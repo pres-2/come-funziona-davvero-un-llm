@@ -2,25 +2,25 @@
 
 ---
 
-# Parte II — Perché è fatto così
+# Parte 3 — Perché è fatto così
 
 Le scelte architetturali e le alternative, il conto esatto di parametri e FLOP, e la matematica dell'addestramento per esteso.
 
 **In questo file:**
 
-- [13. Le scelte architetturali e le alternative](#13-le-scelte-architetturali-e-le-alternative)
-- [14. Il conto esatto: dimensioni, parametri, FLOP](#14-il-conto-esatto-dimensioni-parametri-flop)
-- [15. La matematica dell'addestramento, per esteso](#15-la-matematica-delladdestramento-per-esteso)
+- [3.1 Le scelte architetturali e le alternative](#31-le-scelte-architetturali-e-le-alternative)
+- [3.2 Il conto esatto: dimensioni, parametri, FLOP](#32-il-conto-esatto-dimensioni-parametri-flop)
+- [3.3 La matematica dell'addestramento, per esteso](#33-la-matematica-delladdestramento-per-esteso)
 
 ---
 
-## 13. Le scelte architetturali e le alternative
+## 3.1 Le scelte architetturali e le alternative
 
 Finora abbiamo visto *cosa* fa ogni componente. Questa sezione spiega **perché è organizzato in quel modo** e quali alternative esistono.
 
 ---
 
-### 13.1 Encoder, decoder, encoder-decoder
+### 3.1.1 Encoder, decoder, encoder-decoder
 
 Il Transformer originale del 2017 era pensato per la traduzione automatica e aveva due metà. Da lì si sono separate tre famiglie, distinte essenzialmente da **quale maschera di attention usano**.
 
@@ -86,7 +86,7 @@ Due pile distinte. L'encoder legge l'input in modo bidirezionale; il decoder gen
 
 ---
 
-### 13.2 Le scelte dimensionali e da dove vengono
+### 3.1.2 Le scelte dimensionali e da dove vengono
 
 Perché `d_model = 4096` e non 3000? Perché 32 strati e non 50? Alcune scelte sono empiriche, altre hanno ragioni precise.
 
@@ -107,9 +107,9 @@ Ragione: sotto le 64 dimensioni una testa non ha spazio sufficiente per rapprese
 
 ---
 
-### 13.3 Le alternative al Transformer
+### 3.1.3 Le alternative al Transformer
 
-Il difetto strutturale dell'attention (§6) è il **costo quadratico**: `O(T²)` in calcolo e memoria. Raddoppiare il contesto quadruplica il lavoro. Ecco le direzioni di ricerca principali.
+Il difetto strutturale dell'attention (§2.6) è il **costo quadratico**: `O(T²)` in calcolo e memoria. Raddoppiare il contesto quadruplica il lavoro. Ecco le direzioni di ricerca principali.
 
 #### Attention sparsa
 
@@ -148,13 +148,13 @@ Riscrive `softmax(QKᵀ)V` sfruttando l'associatività: calcolando prima `KᵀV`
 
 ---
 
-## 14. Il conto esatto: dimensioni, parametri, FLOP
+## 3.2 Il conto esatto: dimensioni, parametri, FLOP
 
 Questa sezione risponde alle domande quantitative: quanti parametri ha un modello, quanta memoria serve, quanto calcolo costa. Sono conti che si fanno a mano e che permettono di ragionare su qualunque modello.
 
 ---
 
-### 14.1 Le dimensioni di ogni tensore
+### 3.2.1 Le dimensioni di ogni tensore
 
 Notazione usata ovunque nel seguito:
 
@@ -202,7 +202,7 @@ Tracciamo la forma dei tensori lungo un forward pass:
 
 ---
 
-### 14.2 Conteggio esatto dei parametri
+### 3.2.2 Conteggio esatto dei parametri
 
 **Per strato:**
 
@@ -243,7 +243,7 @@ $$N \approx 12 \cdot L \cdot d^2 + 2 \cdot V \cdot d$$
 
 ---
 
-### 14.3 Costo computazionale: la regola dei 2N e 6N
+### 3.2.3 Costo computazionale: la regola dei 2N e 6N
 
 **Inferenza.** Ogni parametro partecipa a una moltiplicazione e a un'addizione per token:
 
@@ -267,7 +267,7 @@ $$\text{FLOP}_{\text{attn}} \approx 12 \cdot L \cdot T \cdot d \quad \text{per t
 
 Il rapporto fra costo attention e costo parametri è circa `T / (6d)`. Con d=4096: diventa dominante solo oltre T ≈ 24.000 token. **Sotto i 10k token di contesto, la regola 6N è accurata**; a contesto molto lungo va corretta.
 
-### 14.4 MFU: quanto sfrutti davvero l'hardware
+### 3.2.4 MFU: quanto sfrutti davvero l'hardware
 
 **Model FLOPs Utilization** = FLOP utili / FLOP di picco teorici.
 
@@ -287,7 +287,7 @@ Il decode a batch 1 con MFU del 2% non è un bug: è la conseguenza diretta dell
 
 ---
 
-### 14.5 Intensità aritmetica: la formula che spiega tutto
+### 3.2.5 Intensità aritmetica: la formula che spiega tutto
 
 Definizione:
 
@@ -314,7 +314,7 @@ Per un 7B in bf16 su H100: `14 GB / 3,35 TB/s ≈ 4,2 ms` → **massimo teorico 
 
 ---
 
-### 14.6 Memoria: il budget completo
+### 3.2.6 Memoria: il budget completo
 
 **In addestramento**, per parametro con AdamW in mixed precision:
 
@@ -356,9 +356,9 @@ Senza GQA (g=32) la KV cache sarebbe 16,8 GB — quattro volte tanto. È il guad
 
 ---
 
-## 15. La matematica dell'addestramento, per esteso
+## 3.3 La matematica dell'addestramento, per esteso
 
-### 15.1 Backpropagation: le derivate vere
+### 3.3.1 Backpropagation: le derivate vere
 
 La backpropagation è la regola della catena applicata sistematicamente. Vediamo le derivate dei componenti principali — sono le formule che ogni framework implementa.
 
@@ -414,7 +414,7 @@ FlashAttention ricalcola `P` a blocchi nel backward invece di conservarlo — sc
 
 ---
 
-### 15.2 Perché √d_k: la derivazione
+### 3.3.2 Perché √d_k: la derivazione
 
 Assumiamo componenti di `q` e `k` indipendenti, media 0, varianza 1. Il prodotto scalare è:
 
@@ -432,13 +432,66 @@ Se `p_i → 1` o `p_i → 0`, tutte le derivate tendono a zero. **Il gradiente s
 
 ---
 
-### 15.3 Perché le connessioni residue salvano l'addestramento
+### 3.3.3 Perché le connessioni residue salvano l'addestramento
 
 Senza residuo, il gradiente attraverso L strati è un prodotto di jacobiane:
 
 $$\frac{\partial L}{\partial x_0} = \prod_{\ell=1}^{L} J_\ell$$
 
 Se le norme delle jacobiane sono in media `‖J‖ = c`, il gradiente scala come `c^L`. Con c = 0,9 e L = 50: `0,9^50 ≈ 0,005` — il gradiente svanisce. Con c = 1,1: `1,1^50 ≈ 117` — esplode. La finestra utile è impossibilmente stretta.
+
+#### Da dove viene `c`: gli autovalori della Jacobiana
+
+L'euristica sopra tratta `c` come un numero scalare, ma `J` è una **matrice**: la quantità che davvero governa la crescita o l'estinzione del gradiente è il suo **raggio spettrale** — il modulo del più grande autovalore di `J`.
+
+Se `J` è diagonalizzabile, `J = P \Lambda P^{-1}` con `Λ` la matrice diagonale degli autovalori, allora:
+
+$$J^L = P \Lambda^L P^{-1}, \qquad \Lambda^L = \text{diag}(\lambda_1^L, \lambda_2^L, \dots)$$
+
+Applicato a un vettore generico `v`, per `L` grande il termine con l'autovalore di modulo massimo `ρ(J) = \max_i |\lambda_i|` domina su tutti gli altri: `‖J^L v‖ ≈ ρ(J)^L · ‖v‖`. Il numero `c` dell'euristica è, in sostanza, il raggio spettrale medio delle jacobiane della rete.
+
+**▸ Verifica numerica.** Prendiamo una Jacobiana 2×2 concreta:
+
+$$J = \begin{pmatrix} 0.9 & 0.3 \\ 0.1 & 0.6 \end{pmatrix}$$
+
+| quantità | valore |
+| --- | ---: |
+| autovalori di J | `0,9791` e `0,5209` |
+| raggio spettrale ρ(J) = max(\|λ\|) | **0,9791** |
+
+Applicando `J^L` a un vettore `v = (1, 1)` per `L` crescente:
+
+| L | ‖J^L v‖ | ρ(J)^L · ‖v‖ | rapporto |
+| --- | ---: | ---: | ---: |
+| 1 | 1,3892 | 1,3847 | 1,0033 |
+| 5 | 1,3676 | 1,2727 | 1,0746 |
+| 10 | 1,2408 | 1,1453 | 1,0834 |
+| 20 | 1,0052 | 0,9275 | 1,0838 |
+| 50 | 0,5339 | 0,4926 | 1,0838 |
+
+> 💡 Il rapporto fra la norma vera e la stima `ρ(J)^L·‖v‖` si stabilizza rapidamente attorno a una costante: per `L` grande, la crescita/estinzione è governata **esattamente** dal raggio spettrale, indipendentemente dal vettore di partenza (a parte una costante che dipende da quanto `v` è allineato con l'autovettore dominante). L'autovalore più piccolo (`0,5209`) diventa irrilevante dopo poche moltiplicazioni: è "nascosto" più in fretta di quello dominante.
+
+#### Perché le RNN soffrono di più
+
+In una rete profonda (o in un Transformer senza residuo) ogni strato ha la **propria** Jacobiana `J_ℓ`, appresa indipendentemente dalle altre: il prodotto `∏_ℓ J_ℓ` non è la potenza di un'unica matrice, ed `L` — il numero di strati — è tipicamente nell'ordine delle decine o basse centinaia.
+
+In una **RNN classica**, invece, la **stessa** matrice di pesi ricorrenti `W_hh` viene applicata a **ogni** passo temporale. Il gradiente rispetto allo stato iniziale è, letteralmente, una potenza esatta di un'unica matrice:
+
+$$\frac{\partial h_T}{\partial h_0} = \prod_{t=1}^{T} J_{\text{ricorrente}} = J_{\text{ricorrente}}^{\,T}$$
+
+Due conseguenze, entrambe più severe che nel caso *feedforward*:
+
+1. **Nessuna possibilità di compensazione fra strati.** In una rete profonda, strati diversi possono imparare Jacobiane diverse che in parte si bilanciano a vicenda. In una RNN è la stessa identica trasformazione ripetuta: se il suo raggio spettrale è `< 1` (o `> 1`), **ogni** passo temporale contrae (o amplifica) nella stessa identica direzione, senza scampo.
+2. **`T` è tipicamente molto più grande di `L`.** Il numero di strati di una rete profonda sta nell'ordine delle decine-centinaia; il numero di passi temporali su cui si "srotola" una RNN per una sequenza lunga sta facilmente nell'ordine delle centinaia-migliaia. Lo stesso raggio spettrale, applicato a un esponente molto più grande, dà un risultato molto più estremo:
+
+| | esponente | ρ^esponente (con ρ = 0,9791 di sopra) |
+| --- | ---: | ---: |
+| rete profonda, L=50 strati | 50 | `0,348` |
+| RNN, T=200 passi | 200 | `0,0147` |
+| RNN, T=500 passi | 500 | `2,63 × 10⁻⁵` |
+| RNN, T=1000 passi | 1000 | `6,92 × 10⁻¹⁰` |
+
+> 💡 Con lo **stesso** raggio spettrale (0,9791, che pure è molto vicino a 1), una rete profonda a 50 strati mantiene ancora un terzo del segnale originale; una RNN srotolata su una sequenza di 1000 token lo riduce a un miliardesimo. È esattamente perché l'attention (§2.6) dà accesso diretto a ogni posizione precedente **senza** una catena di moltiplicazioni ripetute — la ragione strutturale, oltre alla parallelizzabilità, per cui i Transformer hanno soppiantato le RNN sulle sequenze lunghe.
 
 Con il residuo `x_{ℓ+1} = x_ℓ + F(x_ℓ)`:
 
@@ -462,7 +515,7 @@ Inizializzare le proiezioni di uscita (`W_o` e `W_down`) scalate di `1/√(2L)` 
 
 ---
 
-### 15.4 AdamW nel dettaglio
+### 3.3.4 AdamW nel dettaglio
 
 Le equazioni complete, con correzione del bias:
 
@@ -491,7 +544,7 @@ $$\eta_t = \begin{cases}
 
 ---
 
-### 15.5 Stabilità numerica: i problemi reali
+### 3.3.5 Stabilità numerica: i problemi reali
 
 #### Softmax stabile
 
@@ -530,7 +583,7 @@ Anche in mixed precision, alcune operazioni restano a piena precisione perché a
 
 ---
 
-### 15.6 Inizializzazione
+### 3.3.6 Inizializzazione
 
 L'obiettivo: mantenere la varianza delle attivazioni costante attraverso gli strati al passo 0.
 

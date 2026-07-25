@@ -2,19 +2,19 @@
 
 ---
 
-# Parte IV — Far girare il modello
+# Parte 5 — Far girare il modello
 
 Inferenza (prefill/decode), le ottimizzazioni pratiche, e l'infrastruttura hardware e distribuita.
 
 **In questo file:**
 
-- [18. Inferenza: cosa succede quando scrivi un prompt](#18-inferenza-cosa-succede-quando-scrivi-un-prompt)
-- [19. Ottimizzazioni pratiche dell'inferenza](#19-ottimizzazioni-pratiche-dellinferenza)
-- [20. Infrastruttura: l'hardware e il calcolo distribuito](#20-infrastruttura-lhardware-e-il-calcolo-distribuito)
+- [5.1 Inferenza: cosa succede quando scrivi un prompt](#51-inferenza-cosa-succede-quando-scrivi-un-prompt)
+- [5.2 Ottimizzazioni pratiche dell'inferenza](#52-ottimizzazioni-pratiche-dellinferenza)
+- [5.3 Infrastruttura: l'hardware e il calcolo distribuito](#53-infrastruttura-lhardware-e-il-calcolo-distribuito)
 
 ---
 
-## 18. Inferenza: cosa succede quando scrivi un prompt
+## 5.1 Inferenza: cosa succede quando scrivi un prompt
 
 Ora mettiamo tutto insieme e seguiamo un prompt reale, passo dopo passo.
 
@@ -22,7 +22,7 @@ Ora mettiamo tutto insieme e seguiamo un prompt reale, passo dopo passo.
 
 ---
 
-### 18.1 Prefill e decode: i due regimi
+### 5.1.1 Prefill e decode: i due regimi
 
 Prima di seguire l'esempio, va chiarita una distinzione che spiega gran parte del comportamento pratico degli LLM: la generazione avviene in **due fasi con caratteristiche computazionali opposte**.
 
@@ -182,7 +182,7 @@ Si termina al token speciale di fine sequenza, al raggiungimento del limite di l
 
 ---
 
-## 19. Ottimizzazioni pratiche dell'inferenza
+## 5.2 Ottimizzazioni pratiche dell'inferenza
 
 ### KV cache
 
@@ -194,13 +194,82 @@ Si termina al token speciale di fine sequenza, al raggiungimento del limite di l
 
 $$\text{memoria} = 2 \times N_{\text{strati}} \times T \times d_{kv} \times \text{byte per elemento}$$
 
-Per un modello da 70B con contesto lungo, questo arriva facilmente a decine di GB — spesso più dei pesi del modello stessi. È il motivo per cui esistono GQA e MQA (§6).
+Per un modello da 70B con contesto lungo, questo arriva facilmente a decine di GB — spesso più dei pesi del modello stessi. È il motivo per cui esistono GQA e MQA (§2.6).
 
 ### FlashAttention
 
 La matrice di attention `[T, T]` per T = 32.000 avrebbe un miliardo di elementi. Scriverla e rileggerla dalla memoria della GPU è il vero collo di bottiglia — non i FLOP.
 
 FlashAttention riorganizza il calcolo a blocchi che stanno nella memoria veloce on-chip (SRAM), calcolando la softmax in modo incrementale. **Non materializza mai la matrice completa.** Stesso risultato matematico, molte volte più veloce e con memoria lineare in T.
+
+#### Il problema che sembra impedirlo: la softmax "vede" tutta la riga
+
+La softmax di una riga di punteggi `s_1, \dots, s_T` è:
+
+$$\text{softmax}(s)_j = \frac{e^{s_j - m}}{\sum_i e^{s_i - m}}, \qquad m = \max_i s_i$$
+
+Il massimo `m` si sottrae per stabilità numerica (§3.3.5): senza, `e^{s_j}` con punteggi anche moderatamente grandi esplode in overflow. Il problema è che calcolare `m` e la somma al denominatore richiede, apparentemente, di aver già visto **tutti** i `T` punteggi — il che sembra costringere a materializzare l'intera riga prima di poter scrivere anche un solo peso normalizzato. Se questo fosse vero, elaborare l'attention a blocchi (necessario per stare nella SRAM) sarebbe impossibile per la softmax, anche se lo è per gli altri passaggi (i prodotti matriciali).
+
+#### L'idea: una softmax "in streaming"
+
+Il trucco è aggiornare **in modo incrementale** una stima parziale di `m`, della somma, e dell'output pesato, mano a mano che nuovi blocchi di key/value arrivano — **correggendo retroattivamente** ciò che era già stato accumulato, ogni volta che si scopre un massimo più grande di quello visto finora.
+
+Si mantengono tre quantità, aggiornate blocco per blocco:
+
+- `m` — il massimo dei punteggi visti finora (non quello vero e definitivo, solo quello **fin qui**)
+- `l` — la somma di `e^{s_j - m}` per i punteggi visti finora, riferita all'`m` corrente
+- `O` — l'output pesato **non normalizzato**, `Σ e^{s_j-m} \cdot V_j`, anch'esso riferito all'`m` corrente
+
+Quando arriva un nuovo blocco con punteggi `s_j` (`j` nel blocco) e massimo locale `m_{\text{loc}}`:
+
+$$m_{\text{new}} = \max(m_{\text{old}}, m_{\text{loc}})$$
+
+Se il nuovo massimo è più grande di quello vecchio, tutto ciò che era stato accumulato finora è riferito a un `m` ormai troppo piccolo — va **riscalato**:
+
+$$\alpha = e^{m_{\text{old}} - m_{\text{new}}}$$
+
+$$l_{\text{new}} = \alpha \cdot l_{\text{old}} + \sum_{j \in \text{blocco}} e^{s_j - m_{\text{new}}}, \qquad O_{\text{new}} = \alpha \cdot O_{\text{old}} + \sum_{j \in \text{blocco}} e^{s_j - m_{\text{new}}} V_j$$
+
+`α ≤ 1` sempre (perché `m_new ≥ m_old`): è un fattore di correzione che "sgonfia" i contributi passati esattamente della quantità giusta per renderli coerenti con il nuovo massimo — nessuna informazione viene persa, non serve mai tornare indietro sui blocchi già processati. Dopo l'ultimo blocco, l'output vero è semplicemente `O / l`.
+
+**Perché è corretto.** Per induzione: dopo ogni blocco, `(m, l, O)` rappresentano esattamente il massimo, la somma e l'output pesato di *tutti* i token visti finora — solo espressi relativamente al massimo corrente invece che al massimo finale (che non si conosce ancora). Il passo successivo semplicemente li "ri-esprime" rispetto a un massimo aggiornato. Il risultato finale, dopo l'ultimo blocco, è identico bit per bit (a meno di arrotondamento) alla softmax calcolata in un colpo solo su tutta la riga.
+
+---
+
+### ▸ Il nostro modello — online softmax a blocchi
+
+Prendiamo la testa 0 dell'ultima posizione (`␣bev`), con i 5 punteggi già calcolati in §2.6 (`Q·K/√d_k`): `[0,000, -0,055, -0,428, 0,000, 0,601]` per `⟨bos⟩, il, ␣gatt, o, ␣bev`, e i rispettivi Value (dimensioni 0-1): `(0,0), (0.2,0.1), (0.9,-0.1), (0,0), (-0.2,0.9)`.
+
+Dividiamo le 5 posizioni in **due blocchi**: `{⟨bos⟩, il, ␣gatt}` e `{o, ␣bev}` — come farebbe FlashAttention processandole una alla volta invece che tutte insieme.
+
+**Blocco 1** (`m` parte da `-∞`, quindi il primo blocco non ha nulla da correggere: `α=0`):
+
+| | valore |
+| --- | ---: |
+| punteggi del blocco | 0,000 · -0,055 · -0,428 |
+| m_locale | 0,000 |
+| m_new = max(-∞, 0,000) | **0,000** |
+| exp(s_j - m_new) | 1,0000 · 0,9465 · 0,6518 |
+| l: 0 → | **2,5983** |
+| O: (0,0) → | **(0,7759, 0,0295)** |
+
+**Blocco 2** (arriva un punteggio più alto, 0,601: bisogna correggere tutto l'accumulato finora):
+
+| | valore |
+| --- | ---: |
+| punteggi del blocco | 0,000 · 0,601 |
+| m_locale | 0,601 |
+| m_new = max(0,000, 0,601) | **0,601** |
+| α = exp(m_old − m_new) = exp(−0,601) | **0,5483** |
+| exp(s_j − m_new) | 0,5483 · 1,0000 |
+| l: 2,5983·0,5483 + (0,5483+1,0000) = | **2,9728** |
+| O: 0,7759·0,5483+... , 0,0295·0,5483+... = | **(0,2254, 0,9162)** |
+
+**Output finale** = `O / l` = `(0,2254/2,9728, 0,9162/2,9728)` = **`(0,0758, 0,3082)`**.
+
+> 💡 Confronto con la softmax calcolata in un colpo solo su tutta la riga (§2.6): pesi `[0,184, 0,175, 0,120, 0,184, 0,336]`, output `(0,0758, 0,3082)`. **Identico**, cifra per cifra, all'output ottenuto processando due blocchi separatamente e correggendo in corsa. Questo è tutto ciò che FlashAttention fa in più rispetto a un'attention "ingenua": stessa matematica, mai più di un blocco in memoria veloce alla volta.
+
+Con `T` grande, il guadagno è che `m`, `l`, `O` occupano uno spazio **costante** (non `O(T)`): la matrice `[T,T]` non esiste mai per intero, né in SRAM né in memoria principale — da qui la memoria lineare in `T` invece che quadratica.
 
 ### Quantizzazione
 
@@ -218,13 +287,13 @@ Servire più richieste insieme sfrutta meglio la GPU. Invece di aspettare che l'
 
 ---
 
-## 20. Infrastruttura: l'hardware e il calcolo distribuito
+## 5.3 Infrastruttura: l'hardware e il calcolo distribuito
 
 Questa sezione risponde alle domande "come si addestra davvero", "perché servono migliaia di GPU", "cosa succede quando la memoria non basta".
 
 ---
 
-### 20.1 Come è fatta una GPU e perché conta
+### 5.3.1 Come è fatta una GPU e perché conta
 
 Una GPU non è "un processore veloce": è una macchina progettata per fare **la stessa operazione su moltissimi dati insieme**.
 
@@ -246,7 +315,7 @@ Una GPU non è "un processore veloce": è una macchina progettata per fare **la 
 
 ---
 
-### 20.2 Le cinque dimensioni del parallelismo
+### 5.3.2 Le cinque dimensioni del parallelismo
 
 Nessuna GPU può contenere un modello frontiera. Le strategie si combinano.
 
@@ -356,7 +425,7 @@ La regola: **TP dove la banda è massima, PP dove è minima, DP per il resto.**
 
 ---
 
-### 20.3 Le primitive di comunicazione
+### 5.3.3 Le primitive di comunicazione
 
 | Operazione | Cosa fa | Volume |
 |---|---|---|
@@ -371,7 +440,7 @@ L'all-to-all è la primitiva dei MoE (instradare i token verso gli esperti) ed �
 
 ---
 
-### 20.4 Gradient checkpointing
+### 5.3.4 Gradient checkpointing
 
 Le attivazioni salvate per il backward dominano la memoria. Il checkpointing le **ricalcola** invece di conservarle.
 
@@ -384,7 +453,7 @@ Il **checkpointing selettivo** è la pratica moderna: si ricalcolano solo le ope
 
 ---
 
-### 20.5 Cosa va storto in un training reale
+### 5.3.5 Cosa va storto in un training reale
 
 **Loss spike.** La loss salta improvvisamente di ordini di grandezza. Cause tipiche: un batch con dati anomali, instabilità numerica, learning rate troppo alto per la fase corrente. Rimedi: gradient clipping aggressivo, rollback all'ultimo checkpoint saltando i dati incriminati, riduzione temporanea del LR.
 
@@ -398,7 +467,7 @@ Il **checkpointing selettivo** è la pratica moderna: si ricalcolano solo le ope
 
 ---
 
-### 20.6 Servire il modello in produzione
+### 5.3.6 Servire il modello in produzione
 
 #### Le metriche
 
@@ -439,7 +508,7 @@ L'architettura moderna li **separa su pool distinti**: GPU dedicate al prefill (
 
 ---
 
-### 20.7 Quantizzazione: i metodi in dettaglio
+### 5.3.7 Quantizzazione: i metodi in dettaglio
 
 #### La formula base
 

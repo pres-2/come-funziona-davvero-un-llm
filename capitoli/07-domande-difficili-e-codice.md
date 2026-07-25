@@ -2,18 +2,18 @@
 
 ---
 
-# Parte V.A — Domande difficili e codice
+# Parte 6 — Domande difficili e codice
 
 ~25 domande tecniche difficili, e l'implementazione: da GPT-2 minimo al modello moderno con RoPE/GQA/SwiGLU.
 
 **In questo file:**
 
-- [21. Le domande difficili](#21-le-domande-difficili)
-- [22. Codice: dal minimo al moderno](#22-codice-dal-minimo-al-moderno)
+- [6.1 Le domande difficili](#61-le-domande-difficili)
+- [6.2 Codice: dal minimo al moderno](#62-codice-dal-minimo-al-moderno)
 
 ---
 
-## 21. Le domande difficili
+## 6.1 Le domande difficili
 
 Questa sezione raccoglie le domande che emergono quando si va oltre la spiegazione di superficie — quelle a cui è facile rispondere in modo vago e difficile rispondere con precisione.
 
@@ -294,9 +294,9 @@ Corollario pratico: comprare GPU con più TFLOP non accelera la generazione a ba
 
 ---
 
-## 22. Codice: dal minimo al moderno
+## 6.2 Codice: dal minimo al moderno
 
-### 22.1 Un modello minimo (GPT-2 in 120 righe)
+### 6.2.1 Un modello minimo (GPT-2 in 120 righe)
 
 Implementazione compatta ma funzionante, per fissare i concetti. Con PyTorch.
 
@@ -440,7 +440,7 @@ Questo è, nella sostanza, GPT-2. La differenza con un modello frontiera sta nel
 
 ---
 
-### 22.2 Il modello moderno: RoPE, RMSNorm, SwiGLU, GQA, KV cache
+### 6.2.2 Il modello moderno: RoPE, RMSNorm, SwiGLU, GQA, KV cache
 
 Il codice sopra è GPT-2. Ecco le differenze che separano un modello del 2019 da uno attuale.
 
@@ -670,7 +670,7 @@ def generate_with_cache(model, idx, max_new_tokens, temperature=0.8, top_p=0.9):
 
 ---
 
-### 22.3 Calcolatore di budget: parametri, memoria, tempo
+### 6.2.3 Calcolatore di budget: parametri, memoria, tempo
 
 Script pratico per dimensionare un modello prima di addestrarlo.
 
@@ -774,7 +774,7 @@ Il salto da 282 a 1129 token/s con int4 è **esattamente** il fattore 4 di riduz
 
 ---
 
-### 22.4 Osservare l'attention dall'interno
+### 6.2.4 Osservare l'attention dall'interno
 
 Per capire cosa fa davvero il modello, conviene guardarci dentro.
 
@@ -863,7 +863,7 @@ def logit_lens(model, tokens, tokenizer=None):
 **Cosa aspettarsi osservando:**
 
 - **Entropia per testa.** Alcune teste sono molto focalizzate (entropia < 1: guardano 1–2 token), altre diffuse (entropia alta: mediano su tutto). Le prime fanno lavoro sintattico preciso, le seconde aggregano contesto.
-- **Attention sink.** Molte teste avranno `sink > 0,5` — mettono metà del peso sul primo token. È il fenomeno descritto nella §21.
+- **Attention sink.** Molte teste avranno `sink > 0,5` — mettono metà del peso sul primo token. È il fenomeno descritto nella §6.1.
 - **Norma residua crescente.** Aumenta monotonicamente con la profondità, spesso di un ordine di grandezza. Conseguenza diretta di `x = x + F(x)`.
 - **Logit lens.** Negli strati iniziali la predizione è quasi casuale; verso il 60–70% della profondità la risposta corretta emerge e poi si consolida. Visualizza il "pensiero" che prende forma.
 

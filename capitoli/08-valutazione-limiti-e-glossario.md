@@ -2,22 +2,22 @@
 
 ---
 
-# Parte V.B — Valutazione, limiti e glossario
+# Parte 6 — Valutazione, limiti e glossario
 
 Come si valuta un modello, cosa un LLM non può fare, il glossario, e il quadro riassuntivo finale.
 
 **In questo file:**
 
-- [23. Valutare un modello: cosa si misura e cosa sfugge](#23-valutare-un-modello-cosa-si-misura-e-cosa-sfugge)
-- [24. Cosa un LLM non può fare (e perché)](#24-cosa-un-llm-non-può-fare-e-perché)
-- [25. Glossario](#25-glossario)
+- [6.3 Valutare un modello: cosa si misura e cosa sfugge](#63-valutare-un-modello-cosa-si-misura-e-cosa-sfugge)
+- [6.4 Cosa un LLM non può fare (e perché)](#64-cosa-un-llm-non-può-fare-e-perché)
+- [6.5 Glossario](#65-glossario)
 - [Il quadro in una pagina](#il-quadro-in-una-pagina)
 
 ---
 
-## 23. Valutare un modello: cosa si misura e cosa sfugge
+## 6.3 Valutare un modello: cosa si misura e cosa sfugge
 
-### 23.1 Le metriche intrinseche
+### 6.3.1 Le metriche intrinseche
 
 **Perplexity.** `PPL = e^L`, con L la cross-entropy media per token. Si interpreta come il numero di alternative equiprobabili fra cui il modello sta effettivamente scegliendo.
 
@@ -29,7 +29,7 @@ Attenzione a due trappole:
 
 ---
 
-### 23.2 I benchmark e i loro difetti
+### 6.3.2 I benchmark e i loro difetti
 
 | Benchmark | Cosa misura | Difetto principale |
 |---|---|---|
@@ -61,7 +61,7 @@ Un benchmark riportato senza specificare il protocollo esatto non è riproducibi
 
 ---
 
-### 23.3 Valutazione con LLM giudice
+### 6.3.3 Valutazione con LLM giudice
 
 Usare un modello forte per giudicare le risposte di altri modelli è diventata pratica standard, perché scala. Ma ha bias documentati e sistematici:
 
@@ -74,11 +74,11 @@ Mitigazioni: rubriche esplicite invece di giudizi liberi, confronto a coppie inv
 
 ---
 
-### 23.4 Interpretabilità meccanicistica
+### 6.3.4 Interpretabilità meccanicistica
 
 Il tentativo di capire *quali circuiti* implementano quali comportamenti. Alcuni risultati consolidati:
 
-**Induction heads** (discusse nella §20). Circuito a due teste che implementa il completamento di pattern. La loro formazione è visibile come una discontinuità nella curva di loss.
+**Induction heads** (discusse nella §5.3). Circuito a due teste che implementa il completamento di pattern. La loro formazione è visibile come una discontinuità nella curva di loss.
 
 **Il problema della sovrapposizione.** Un modello rappresenta molte più feature di quante dimensioni abbia. Le impacchetta in direzioni **quasi ortogonali** — possibile perché in alta dimensione esistono esponenzialmente molte direzioni quasi ortogonali (lemma di Johnson-Lindenstrauss). Conseguenza: i singoli neuroni sono **polisemantici**, rispondono a concetti scorrelati fra loro.
 
@@ -92,7 +92,7 @@ $$\min_{\text{enc},\text{dec}} \; \|x - \text{dec}(\text{enc}(x))\|^2 + \lambda 
 
 ---
 
-### 23.5 Sicurezza: i vettori di attacco
+### 6.3.5 Sicurezza: i vettori di attacco
 
 **Jailbreak.** Aggirare le restrizioni comportamentali. Categorie principali:
 - *Role-play* — chiedere al modello di impersonare un'entità senza restrizioni
@@ -112,7 +112,7 @@ $$\min_{\text{enc},\text{dec}} \; \|x - \text{dec}(\text{enc}(x))\|^2 + \lambda 
 
 ---
 
-## 24. Cosa un LLM non può fare (e perché)
+## 6.4 Cosa un LLM non può fare (e perché)
 
 Chiudere con i limiti strutturali — quelli che non si risolvono con più scala.
 
@@ -128,7 +128,7 @@ Chiudere con i limiti strutturali — quelli che non si risolvono con più scala
 
 **Non ha grounding percettivo diretto** (nei modelli puramente testuali). La conoscenza del mondo fisico è mediata da descrizioni testuali di esso.
 
-**Non è deterministico in produzione.** Come discusso nella §21, l'ordine delle riduzioni floating point dipende dalla dimensione del batch.
+**Non è deterministico in produzione.** Come discusso nella §6.1, l'ordine delle riduzioni floating point dipende dalla dimensione del batch.
 
 ---
 
@@ -145,7 +145,7 @@ Tenere insieme le due cose senza esagerare in nessuna delle due direzioni è, pr
 
 ---
 
-## 25. Glossario
+## 6.5 Glossario
 
 | Termine | Significato |
 |---|---|

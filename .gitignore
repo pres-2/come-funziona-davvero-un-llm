@@ -3,3 +3,9 @@
 __pycache__/
 .vscode/
 *.tmp
+
+# Materiale di lavoro non destinato alla pubblicazione (repo pubblica):
+# solo assets/, capitoli/, README.md e LICENSE vengono pubblicati.
+/CLAUDE.md
+/mappa-contenuti-llm.md
+/handoff/

@@ -2,22 +2,22 @@
 
 ---
 
-# Parte I.A — Dai token all'attention
+# Parte 2 — Dai token all'attention
 
 Tokenizzazione, embedding, posizione e self-attention: come un testo diventa numeri e come i token comunicano fra loro.
 
 **In questo file:**
 
-- [1. L'idea di fondo](#1-lidea-di-fondo)
-- [2. I dati: cosa serve e in che proporzioni](#2-i-dati-cosa-serve-e-in-che-proporzioni)
-- [3. Tokenizzazione: dal testo ai numeri](#3-tokenizzazione-dal-testo-ai-numeri)
-- [4. Embedding: dai numeri allo spazio semantico](#4-embedding-dai-numeri-allo-spazio-semantico)
-- [5. Posizione: dire al modello dove si trova ogni parola](#5-posizione-dire-al-modello-dove-si-trova-ogni-parola)
-- [6. Self-attention: far comunicare i token](#6-self-attention-far-comunicare-i-token)
+- [2.1 L'idea di fondo](#21-lidea-di-fondo)
+- [2.2 I dati: cosa serve e in che proporzioni](#22-i-dati-cosa-serve-e-in-che-proporzioni)
+- [2.3 Tokenizzazione: dal testo ai numeri](#23-tokenizzazione-dal-testo-ai-numeri)
+- [2.4 Embedding: dai numeri allo spazio semantico](#24-embedding-dai-numeri-allo-spazio-semantico)
+- [2.5 Posizione: dire al modello dove si trova ogni parola](#25-posizione-dire-al-modello-dove-si-trova-ogni-parola)
+- [2.6 Self-attention: far comunicare i token](#26-self-attention-far-comunicare-i-token)
 
 ---
 
-## 1. L'idea di fondo
+## 2.1 L'idea di fondo
 
 Un LLM (*Large Language Model*) fa **una cosa sola**: dato un testo, predice quale sia il pezzo di testo successivo più probabile.
 
@@ -70,7 +70,7 @@ Ogni numero che leggerai è stato calcolato, non inventato. Se rifai i conti a m
 
 ---
 
-## 2. I dati: cosa serve e in che proporzioni
+## 2.2 I dati: cosa serve e in che proporzioni
 
 I modelli moderni vengono addestrati su **10¹²–10¹³ token** (migliaia di miliardi): web, libri, codice sorgente, articoli scientifici, documentazione.
 
@@ -89,7 +89,7 @@ Un modello troppo grande addestrato su pochi dati spreca capacità; un modello p
 
 ---
 
-## 3. Tokenizzazione: dal testo ai numeri
+## 2.3 Tokenizzazione: dal testo ai numeri
 
 ### Il problema
 
@@ -219,13 +219,13 @@ Tokenizziamo la nostra frase:
 
 Nota: `"il gatto beve"` è 3 parole ma **5 token**. In italiano il rapporto token/parola è peggiore che in inglese, perché i tokenizer sono ottimizzati sui corpora anglofoni: lo stesso testo costa di più.
 
-> **Il costo nascosto della tokenizzazione.** Il modello da qui in avanti non vedrà mai più le lettere. Chiedergli "quante 'a' in *gatta*?" è come chiedere a qualcuno quante curve ha un logo che riconosce a colpo d'occhio: l'informazione è stata compressa via. Vedi §21 per le conseguenze.
+> **Il costo nascosto della tokenizzazione.** Il modello da qui in avanti non vedrà mai più le lettere. Chiedergli "quante 'a' in *gatta*?" è come chiedere a qualcuno quante curve ha un logo che riconosce a colpo d'occhio: l'informazione è stata compressa via. Vedi §6.1 per le conseguenze.
 
 ---
 
 ---
 
-## 4. Embedding: dai numeri allo spazio semantico
+## 2.4 Embedding: dai numeri allo spazio semantico
 
 ### Il problema
 
@@ -251,7 +251,7 @@ $$\text{sim}(\mathbf{a}, \mathbf{b}) = \frac{\mathbf{a} \cdot \mathbf{b}}{\|\mat
 
 Vale 1 se i vettori puntano nella stessa direzione, 0 se sono ortogonali, −1 se opposti. Token semanticamente vicini finiscono in regioni vicine dello spazio.
 
-> **Sovrapposizione.** In un modello reale con d=4096 le feature rappresentate sono molte di più delle dimensioni disponibili. Il modello le impacchetta in direzioni **quasi ortogonali** — possibile perché in alta dimensione ne esistono esponenzialmente tante (lemma di Johnson-Lindenstrauss). Conseguenza: i singoli neuroni sono *polisemantici*, rispondono a concetti scorrelati. Il §23 spiega come si districa questo con gli sparse autoencoder.
+> **Sovrapposizione.** In un modello reale con d=4096 le feature rappresentate sono molte di più delle dimensioni disponibili. Il modello le impacchetta in direzioni **quasi ortogonali** — possibile perché in alta dimensione ne esistono esponenzialmente tante (lemma di Johnson-Lindenstrauss). Conseguenza: i singoli neuroni sono *polisemantici*, rispondono a concetti scorrelati. Il §6.3 spiega come si districa questo con gli sparse autoencoder.
 
 ---
 
@@ -328,11 +328,11 @@ Da qui in poi è tutta algebra lineare.
 
 ---
 
-## 5. Posizione: dire al modello dove si trova ogni parola
+## 2.5 Posizione: dire al modello dove si trova ogni parola
 
 ### Il problema
 
-Il meccanismo di attention (§6) è **permutazione-invariante**: calcola prodotti scalari fra vettori e li somma, e la somma non ha ordine. Di suo tratterebbe `"il cane morde l'uomo"` e `"l'uomo morde il cane"` come identici. Serve iniettare l'informazione posizionale.
+Il meccanismo di attention (§2.6) è **permutazione-invariante**: calcola prodotti scalari fra vettori e li somma, e la somma non ha ordine. Di suo tratterebbe `"il cane morde l'uomo"` e `"l'uomo morde il cane"` come identici. Serve iniettare l'informazione posizionale.
 
 ### Approccio classico: encoding sinusoidale
 
@@ -357,6 +357,25 @@ $$\begin{pmatrix} x' \\ y' \end{pmatrix} = \begin{pmatrix} \cos\theta & -\sin\th
 **La proprietà che lo rende speciale.** Dopo la rotazione, il prodotto scalare fra una query in posizione `m` e una key in posizione `n` dipende **solo dalla differenza `m − n`**. Il modello codifica quindi la distanza *relativa*, il che generalizza molto meglio a sequenze più lunghe di quelle viste in addestramento.
 
 **Dettaglio che conta:** RoPE si applica a **Q e K, non a V**. Le rotazioni servono a far dipendere i *punteggi* dalla distanza; i Value trasportano contenuto, che non va ruotato.
+
+### ALiBi: un'alternativa a RoPE
+
+**ALiBi** (*Attention with Linear Biases*) risolve lo stesso problema di RoPE — far dipendere l'attention dalla distanza fra i token — in un modo radicalmente più semplice: invece di ruotare Q e K, **non tocca affatto gli embedding**. Aggiunge invece una penalità, proporzionale alla distanza, direttamente ai punteggi di attention, **prima della softmax**:
+
+$$\text{score}_{ij} = \frac{q_i \cdot k_j}{\sqrt{d_k}} - m \cdot |i - j|$$
+
+dove `m` è una pendenza (*slope*) fissa, diversa per ogni testa. Più due token sono lontani, più il punteggio viene penalizzato — la stessa idea intuitiva di RoPE ("preferisci il contesto vicino"), ma implementata come una sottrazione lineare invece che come una rotazione geometrica.
+
+**Le pendenze per testa.** In un modello con `h` teste, la pendenza della testa `k` è tipicamente `m_k = 2^{-8k/h}`: una progressione geometrica che assegna teste con penalità di distanza molto diverse fra loro — alcune quasi "cieche" al contesto lontano (slope alta), altre quasi indifferenti alla distanza (slope vicina a zero, che lascia parlare quasi solo il contenuto). Le pendenze sono **fisse**, decise prima dell'addestramento, non apprese.
+
+**Confronto diretto con RoPE:**
+
+| | RoPE | ALiBi |
+| --- | --- | --- |
+| Cosa modifica | Q e K (rotazione) | i punteggi di attention (sottrazione) |
+| Costo | trigonometria per ogni coppia Q/K | una sottrazione per punteggio |
+| Estrapolazione a contesti più lunghi | degrada (vedi sotto) | **molto più robusta**: la penalità lineare resta sensata anche a distanze mai viste in training |
+| Adozione | maggioritaria nei modelli recenti | usata in alcuni modelli (es. BLOOM) proprio per la migliore estrapolazione |
 
 ---
 
@@ -407,13 +426,65 @@ Prendiamo due vettori fissi `u` e `w` e calcoliamo il loro prodotto scalare dopo
 
 **Perché conta.** Il modello codifica *"il token che sto guardando è 2 posizioni indietro"* invece di *"è alla posizione 3 mentre io sono alla 5"*.
 
-**Perché frequenze diverse.** Le dimensioni ad alta frequenza distinguono posizioni vicine (dettaglio locale), quelle a bassa frequenza distinguono regioni lontane (struttura globale). Insieme identificano una posizione senza ambiguità. Estendere il contesto (§21) significa manipolare proprio queste frequenze.
+**Perché frequenze diverse.** Le dimensioni ad alta frequenza distinguono posizioni vicine (dettaglio locale), quelle a bassa frequenza distinguono regioni lontane (struttura globale). Insieme identificano una posizione senza ambiguità. Estendere il contesto (sotto, e §6.1) significa manipolare proprio queste frequenze.
+
+---
+
+### ▸ Il nostro modello — ALiBi
+
+Con `h=2` teste, le pendenze standard sono `m_k = 2^{-8k/h}`: `m_1 = 2^{-4} = 0,0625` per la testa 0, `m_2 = 2^{-8} = 0,0039` per la testa 1 — una differenza di 16×. Applichiamo il bias lineare ai punteggi grezzi (senza RoPE: con ALiBi gli embedding non si ruotano) dell'ultima posizione (`␣bev`, indice 4) verso tutte le posizioni precedenti:
+
+**Testa 0 (slope alta, m=0,0625) — penalizza forte la distanza:**
+
+| j | token | punteggio grezzo | bias `-m·(4-j)` | punteggio finale | peso |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 0 | `⟨bos⟩` | +0,000 | -0,250 | -0,250 | 0,1518 |
+| 1 | il | +0,035 | -0,188 | -0,152 | 0,1674 |
+| 2 | ␣gatt | -0,191 | -0,125 | -0,316 | 0,1421 |
+| 3 | o | +0,000 | -0,062 | -0,062 | 0,1831 |
+| 4 | ␣bev | +0,601 | -0,000 | +0,601 | **0,3555** |
+
+**Testa 1 (slope bassa, m=0,0039) — quasi indifferente alla distanza:**
+
+| j | token | punteggio grezzo | bias `-m·(4-j)` | punteggio finale | peso |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 0 | `⟨bos⟩` | +0,000 | -0,016 | -0,016 | 0,1999 |
+| 1 | il | -0,042 | -0,012 | -0,054 | 0,1923 |
+| 2 | ␣gatt | -0,007 | -0,008 | -0,015 | 0,2000 |
+| 3 | o | -0,064 | -0,004 | -0,068 | 0,1898 |
+| 4 | ␣bev | +0,071 | -0,000 | +0,071 | 0,2179 |
+
+> 💡 Con la slope alta (testa 0) la penalità di distanza domina: i pesi sono quasi ordinati per vicinanza (`␣bev` sé stesso vince, ma `il` batte `␣gatt` pur avendo contenuto meno rilevante, solo perché è più vicino). Con la slope bassa (testa 1) il bias è quasi trascurabile: la distribuzione resta vicina a quella che darebbe il solo contenuto, senza RoPE. Questo è esattamente il meccanismo con cui ALiBi dà a teste diverse "raggi d'azione" diversi — senza mai toccare gli embedding.
+
+### Estensione del contesto: quando la sequenza supera l'addestramento
+
+RoPE generalizza bene a piccole variazioni di lunghezza, ma degrada quando l'inferenza usa un contesto **molto più lungo** di quello visto in addestramento (es. un modello allenato a 4k token usato con un prompt da 32k): le frequenze di rotazione producono angoli mai osservati durante il training, il prodotto scalare Q·K cade fuori dalla distribuzione appresa, e l'attention diventa rumorosa. Tre tecniche affrontano il problema modificando **come si calcolano gli angoli di RoPE**, senza toccare i pesi del modello (o con un fine-tuning breve):
+
+**Position Interpolation (PI).** L'idea più semplice: invece di usare la posizione reale `pos`, si comprime linearmente nel range visto in training.
+
+$$\theta_{\text{pos}} = \left(\text{pos} \cdot \frac{L_{\text{train}}}{L_{\text{nuovo}}}\right) \cdot \text{base}^{-2i/d}$$
+
+Con `L_train=4096` e `L_nuovo=8192`, la posizione 8000 viene trattata come se fosse la posizione `8000 × 4096/8192 = 4000` — dentro il range familiare. Il costo: **tutte** le frequenze vengono compresse allo stesso modo, incluse quelle alte che codificano il dettaglio locale (distanza fra token adiacenti), che si degrada leggermente. Richiede tipicamente un breve fine-tuning per adattarsi.
+
+**NTK-aware scaling.** Invece di scalare uniformemente le posizioni, si modifica la **base** di RoPE (da 10000 a un valore più alto):
+
+$$\text{base}_{\text{nuova}} = \text{base} \cdot \left(\frac{L_{\text{nuovo}}}{L_{\text{train}}}\right)^{d/(d-2)}$$
+
+L'effetto è disomogeneo *per disegno*: le frequenze alte (dettaglio locale, distanze piccole) restano quasi invariate, mentre le frequenze basse (struttura globale, distanze grandi) si comprimono di più. Il ragionamento: la precisione sul dettaglio locale conta più della precisione sulle relazioni a lunghissima distanza, che sono comunque più "sfumate". Spesso funziona ragionevolmente **senza fine-tuning**.
+
+**YaRN (Yet another RoPE extensioN).** Combina l'interpolazione per-frequenza di NTK-aware scaling con una correzione della **temperatura dell'attention** (un fattore di scala sui punteggi softmax, per compensare che con più token in gioco l'entropia della distribuzione di attention tende a crescere). Ad oggi è la tecnica con il miglior compromesso qualità/robustezza fra quelle senza fine-tuning esteso.
+
+| Tecnica | Cosa modifica | Serve fine-tuning? |
+| --- | --- | --- |
+| Position Interpolation | tutte le posizioni, uniformemente | sì, breve |
+| NTK-aware scaling | la base di RoPE (frequenze non uniformi) | spesso no |
+| YaRN | frequenze (come NTK) + temperatura attention | no, o minimo |
 
 ---
 
 ---
 
-## 6. Self-attention: far comunicare i token
+## 2.6 Self-attention: far comunicare i token
 
 ### Il problema che risolve
 
@@ -451,7 +522,7 @@ Prodotto scalare fra ogni query e ogni key. Si ottiene una matrice `[T, T]` dove
 
 I componenti di q e k sono all'incirca indipendenti con varianza ~1, quindi il prodotto scalare su `d_k` dimensioni ha varianza `d_k` e deviazione standard `√d_k`. Con `d_k = 128` i punteggi arriverebbero a ±30.
 
-Su valori così grandi la softmax **satura**: un peso ≈1, tutti gli altri ≈0. E poiché la derivata della softmax contiene il fattore `p(1−p)`, il gradiente si annulla — l'attention smette di imparare. La divisione riporta la varianza a 1. Derivazione completa in §15.2.
+Su valori così grandi la softmax **satura**: un peso ≈1, tutti gli altri ≈0. E poiché la derivata della softmax contiene il fattore `p(1−p)`, il gradiente si annulla — l'attention smette di imparare. La divisione riporta la varianza a 1. Derivazione completa in §3.3.2.
 
 #### 3. `+ M` — la maschera causale
 
@@ -502,7 +573,7 @@ Studi di interpretabilità hanno trovato teste con ruoli sorprendentemente speci
 
 #### Varianti moderne: MQA e GQA
 
-Durante la generazione, le Key e i Value dei token già processati vengono conservati in memoria (la **KV cache**, §19). Con molte teste, questa cache diventa il collo di bottiglia.
+Durante la generazione, le Key e i Value dei token già processati vengono conservati in memoria (la **KV cache**, §5.2). Con molte teste, questa cache diventa il collo di bottiglia.
 
 - **MQA** (*Multi-Query Attention*): tutte le teste condividono un'unica coppia K/V. Cache minima, ma qualche perdita di qualità.
 - **GQA** (*Grouped-Query Attention*): compromesso — gruppi di teste condividono K/V. È la scelta standard nei modelli recenti.
@@ -612,7 +683,7 @@ somma dei pesi = 1.000 ✓
 
 Distribuzione quasi **uniforme**: su queste dimensioni `␣bev` non trova nulla di particolarmente rilevante. Le due teste si comportano in modo diverso sullo stesso input — esattamente il loro scopo.
 
-> **Attention sink.** Nota che `<bos>` riceve peso non trascurabile (0.184 e 0.199) pur avendo vettore nullo. Non è un caso: la softmax **deve** distribuire massa totale 1, e quando una testa non trova nulla di rilevante deve scaricare quel peso da qualche parte. Nei modelli reali il primo token diventa una "discarica" di attenzione, con conseguenze pratiche sullo streaming (§21).
+> **Attention sink.** Nota che `<bos>` riceve peso non trascurabile (0.184 e 0.199) pur avendo vettore nullo. Non è un caso: la softmax **deve** distribuire massa totale 1, e quando una testa non trova nulla di rilevante deve scaricare quel peso da qualche parte. Nei modelli reali il primo token diventa una "discarica" di attenzione, con conseguenze pratiche sullo streaming (§6.1).
 
 #### La raccolta dei Value
 

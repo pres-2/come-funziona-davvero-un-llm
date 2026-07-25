@@ -239,8 +239,26 @@ Con `d = 4096` (una dimensione tipica di un modello reale) e diversi valori di `
 
 > 💡 Con `r=8`, LoRA allena circa **1 parametro ogni 256** rispetto al full fine-tuning di quella matrice — una riduzione di oltre due ordini di grandezza, mantenendo comunque una qualità competitiva sulla maggior parte dei compiti di specializzazione.
 
-**Perché conviene, in pratica:** meno parametri allenabili significa meno memoria per gradienti e stato dell'ottimizzatore, checkpoint di fine-tuning piccoli (solo `A` e `B`, non l'intero modello) e la possibilità di tenere `W` quantizzata a bassa precisione mentre `A`/`B` restano a precisione piena (l'idea alla base di QLoRA). Il costo è che, per compiti che richiedono un cambiamento davvero esteso rispetto al pre-training, un rango troppo basso può non bastare.
+**Perché conviene, in pratica:** meno parametri allenabili significa meno memoria per gradienti e stato dell'ottimizzatore, e checkpoint di fine-tuning piccoli (basta salvare `A` e `B`, non l'intero modello). Il costo è che, per compiti che richiedono un cambiamento davvero esteso rispetto al pre-training, un rango troppo basso può non bastare.
 
-Questo è solo un primo assaggio: la matematica completa di LoRA, QLoRA, e le altre tecniche di *parameter-efficient fine-tuning* (adapter, prefix tuning, prompt tuning) hanno una trattazione estesa dedicata più avanti nella guida.
+### QLoRA: LoRA su pesi quantizzati
+
+LoRA da sola riduce i parametri **allenabili**, ma per fare il forward e il backward pass servono comunque in memoria tutti i pesi `W` del modello, alla precisione con cui sono stati salvati (fp16 = 2 byte/parametro). Su un modello da decine di miliardi di parametri, questo da solo può non stare su una singola GPU.
+
+**L'idea di QLoRA:** quantizzare `W` (§5.3.7 spiega la quantizzazione in dettaglio) a **4 bit** e tenerla congelata così, mentre le matrici LoRA `A` e `B` restano a piena precisione (bf16) e sono le uniche ad accumulare gradienti:
+
+$$y = \underbrace{\text{dequantizza}(W_{4\text{bit}}) \cdot x}_{\text{congelato, nessun gradiente}} + \underbrace{B(Ax)}_{\text{allenato}}$$
+
+A ogni forward pass, `W` viene **de-quantizzata al volo** (tornando temporaneamente a bf16 solo per la moltiplicazione, poi scartata) — il risparmio di memoria è reale perché `W` **resta salvata in memoria a 4 bit**; solo il calcolo la usa per un istante a precisione piena. Il gradiente non deve mai attraversare `W` (che è congelata): scorre solo attraverso `A` e `B`, esattamente come nella LoRA normale.
+
+Tre accorgimenti aggiuntivi rendono la qualità competitiva col fine-tuning a piena precisione nonostante la quantizzazione aggressiva:
+
+- **NF4** (*4-bit NormalFloat*), un tipo di dato a 4 bit i cui livelli non sono equispaziati ma calibrati sulla distribuzione tipica dei pesi di una rete neurale (che segue circa una gaussiana) — a parità di bit, un errore di quantizzazione minore rispetto a un int4 con livelli equispaziati.
+- **Double quantization**: anche le **costanti di quantizzazione** (i fattori di scala `s` della §5.3.7, uno per gruppo di pesi) occupano memoria se ce ne sono migliaia; si quantizzano a loro volta, con un risparmio ulteriore piccolo ma non trascurabile su modelli enormi.
+- **Paged optimizers**: lo stato dell'ottimizzatore (che per `A`/`B` è comunque piccolo, essendo LoRA) viene spostato automaticamente fra GPU e CPU quando la memoria GPU rischia di esaurirsi durante un picco, invece di andare in errore.
+
+> 💡 Il punto concettuale centrale di QLoRA: la perdita di precisione sta tutta nei pesi **congelati** (che comunque non vengono aggiornati, quindi un piccolo errore sistematico pesa meno), mentre l'apprendimento vero e proprio avviene interamente nelle matrici `A`/`B` a piena precisione. È per questo che funziona molto meglio di un ingenuo "quantizza tutto e fai fine-tuning su tutto quantizzato".
+
+Questo è solo un primo assaggio: le altre tecniche di *parameter-efficient fine-tuning* (adapter, prefix tuning, prompt tuning) e RAG hanno una trattazione dedicata più avanti nella guida.
 
 ---

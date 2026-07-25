@@ -2,22 +2,22 @@
 
 ---
 
-# Parte I.B — Dal residuo all'addestramento
+# Parte 2 — Dal residuo all'addestramento
 
 Il resto del blocco Transformer (residui, feed-forward, MoE), l'uscita, il campionamento, e come tutto questo viene addestrato.
 
 **In questo file:**
 
-- [7. Connessioni residue e normalizzazione](#7-connessioni-residue-e-normalizzazione)
-- [8. Il feed-forward: dove sta la conoscenza](#8-il-feed-forward-dove-sta-la-conoscenza)
-- [9. Il blocco Transformer: mettere tutto insieme](#9-il-blocco-transformer-mettere-tutto-insieme)
-- [10. L'uscita: dal vettore alla parola](#10-luscita-dal-vettore-alla-parola)
-- [11. Il campionamento: scegliere il token](#11-il-campionamento-scegliere-il-token)
-- [12. Addestramento: come il modello impara](#12-addestramento-come-il-modello-impara)
+- [2.7 Connessioni residue e normalizzazione](#27-connessioni-residue-e-normalizzazione)
+- [2.8 Il feed-forward: dove sta la conoscenza](#28-il-feed-forward-dove-sta-la-conoscenza)
+- [2.9 Il blocco Transformer: mettere tutto insieme](#29-il-blocco-transformer-mettere-tutto-insieme)
+- [2.10 L'uscita: dal vettore alla parola](#210-luscita-dal-vettore-alla-parola)
+- [2.11 Il campionamento: scegliere il token](#211-il-campionamento-scegliere-il-token)
+- [2.12 Addestramento: come il modello impara](#212-addestramento-come-il-modello-impara)
 
 ---
 
-## 7. Connessioni residue e normalizzazione
+## 2.7 Connessioni residue e normalizzazione
 
 Due accorgimenti tecnici senza i quali reti profonde semplicemente non si addestrano.
 
@@ -29,7 +29,7 @@ Il blocco non sostituisce l'input: **aggiunge** il proprio contributo. Due benef
 
 **1. Il gradiente sopravvive.** Senza residuo, il gradiente attraverso L strati è un prodotto di L jacobiane: se la norma media è `c`, scala come `c^L`. Con c=0.9 e L=50: `0.9^50 ≈ 0.005`, svanisce. Con c=1.1: `1.1^50 ≈ 117`, esplode. La finestra utile è impossibilmente stretta.
 
-Con il residuo la derivata diventa `I + ∂F/∂x`: l'identità garantisce un **percorso diretto** dal loss a ogni strato. Derivazione completa in §15.3.
+Con il residuo la derivata diventa `I + ∂F/∂x`: l'identità garantisce un **percorso diretto** dal loss a ogni strato. Derivazione completa in §3.3.3.
 
 **2. Il flusso residuo è un canale condiviso.** Poiché ogni blocco *aggiunge*, può leggere ciò che i precedenti hanno scritto senza distruggerlo. Diverse informazioni occupano sottospazi approssimativamente diversi delle d dimensioni.
 
@@ -70,7 +70,7 @@ La norma è cresciuta (0.975 → 1.023). È il comportamento normale: cresce a o
 
 ---
 
-## 8. Il feed-forward: dove sta la conoscenza
+## 2.8 Il feed-forward: dove sta la conoscenza
 
 ### Cosa fa e perché
 
@@ -112,7 +112,7 @@ Il **model editing** sfrutta questo: ROME identifica lo strato e i neuroni respo
 
 ---
 
-### 14.1 Mixture of Experts
+### Mixture of Experts
 
 #### Il problema di scala
 
@@ -153,7 +153,7 @@ $$\mathcal{L}_{aux} = \alpha \cdot E \sum_{e=1}^{E} f_e \cdot P_e$$
 
 dove `f_e` è la frazione di token instradati all'esperto `e` e `P_e` la probabilità media assegnatagli. Il prodotto è minimo quando il carico è uniforme.
 
-**Complessità distribuita.** Gli esperti stanno su GPU diverse; ogni token va instradato attraverso la rete con un'operazione **all-to-all** — la primitiva di comunicazione più costosa (§20.3).
+**Complessità distribuita.** Gli esperti stanno su GPU diverse; ogni token va instradato attraverso la rete con un'operazione **all-to-all** — la primitiva di comunicazione più costosa (§5.3.3).
 
 **Instabilità.** Il routing è una decisione discreta dentro un sistema addestrato con gradienti continui: è una fonte nota di irregolarità in addestramento.
 
@@ -240,7 +240,7 @@ Prima dell'uscita, RMSNorm finale:
 
 ---
 
-## 9. Il blocco Transformer: mettere tutto insieme
+## 2.9 Il blocco Transformer: mettere tutto insieme
 
 Abbiamo visto i pezzi separatamente. Un LLM è una pila di **N blocchi identici**, ciascuno dei quali combina esattamente ciò che abbiamo costruito:
 
@@ -283,7 +283,7 @@ Lo strumento per osservarlo è la **logit lens**: applicare la testa di unembedd
 
 ---
 
-## 10. L'uscita: dal vettore alla parola
+## 2.10 L'uscita: dal vettore alla parola
 
 ### Proiezione finale
 
@@ -359,13 +359,35 @@ Nota anche che `␣bev` ha la probabilità **più bassa**: il modello ha imparat
 
 ---
 
-## 11. Il campionamento: scegliere il token
+## 2.11 Il campionamento: scegliere il token
 
 Abbiamo una distribuzione. Ora bisogna estrarne un token.
 
 ### Greedy
 
 Prendi sempre l'argmax. Deterministico, ma tende a testo ripetitivo e piatto.
+
+### Beam search
+
+Il greedy ha un difetto strutturale: sceglie il token migliore *a ogni passo*, ma il token localmente migliore può portare a una continuazione complessivamente peggiore di quella raggiungibile partendo da un token leggermente meno probabile. Una volta scelto, il greedy non può tornare indietro.
+
+Il beam search attenua il problema mantenendo, a ogni passo, le **`B` sequenze parziali a probabilità congiunta più alta** (non solo la migliore), invece di un singolo percorso. `B` si chiama *beam width*.
+
+**L'algoritmo, passo per passo:**
+
+1. Al primo passo, prendi i `B` token più probabili: sono le `B` sequenze iniziali (i "beam").
+2. Per ciascuno dei `B` beam, calcola la distribuzione sul token successivo ed espandilo in tutte le continuazioni possibili.
+3. Fra tutte le `B × V` continuazioni ottenute, tieni solo le `B` a **log-probabilità cumulata più alta**:
+
+$$\log P(t_1, \dots, t_n) = \sum_{i=1}^n \log P(t_i \mid t_1, \dots, t_{i-1})$$
+
+(si lavora in log-probabilità, non in probabilità dirette, perché il prodotto di molti numeri piccoli va rapidamente in underflow numerico — si sommano i logaritmi invece di moltiplicare le probabilità).
+
+4. Ripeti finché ogni beam non raggiunge `⟨eos⟩` o la lunghezza massima. Restituisci il beam con la log-probabilità più alta.
+
+Con `B=1` il beam search **è** il greedy: è il caso particolare in cui si tiene una sola ipotesi.
+
+**Perché non si usa quasi mai per generazione libera lunga.** Il beam search massimizza la probabilità *congiunta* della sequenza intera, ed è ottimo per compiti con una risposta "corretta" relativamente breve e ben definita (traduzione automatica, sottotitoli). Per testo generato libero e lungo ha un difetto noto come **problema della lunghezza**: la log-probabilità cumulata di una sequenza è la somma di termini negativi, quindi cresce (in valore assoluto) con la lunghezza — il beam search tende sistematicamente a preferire sequenze **più corte e più generiche** (fatte di token ad alta probabilità individuale) rispetto a risposte più lunghe, specifiche e interessanti ma con qualche token localmente meno probabile. Per questo, per la generazione di testo libero si preferiscono le strategie di campionamento (temperature, top-p), riservando il beam search a compiti con output vincolato o al ragionamento guidato da un verificatore (§4.2.4).
 
 ### Temperature
 
@@ -421,11 +443,24 @@ Riduce i logit dei token già emessi, per contrastare i loop.
 
 **Top-p = 0.9.** Guardando la colonna cumulata della tabella precedente, servono **10 token** per raggiungere 0.9. La distribuzione è piatta perché il modello è molto incerto — con un solo strato non poteva essere altrimenti.
 
----
+**Beam search, `B=2`, due passi.** Dopo `⟨bos⟩ il ␣gatt o ␣bev`, i due token di partenza più probabili sono `␣latt` (P=0,1589) e `␣gatt` (P=0,1552). Si espande ciascuno di un altro passo (ricalcolando il forward pass del modello sulla sequenza di 6 token) e si confrontano le probabilità congiunte:
+
+| beam iniziale | + continuazione | P passo 2 | log P totale | P totale |
+| --- | --- | ---: | ---: | ---: |
+| `␣latt` | `␣latt` | 0,1912 | **-3,4937** | **0,03039** |
+| `␣latt` | `␣pan` | 0,1798 | -3,5553 | 0,02857 |
+| `␣gatt` | `␣cagn` | 0,1623 | -3,6808 | 0,02520 |
+| `␣gatt` | `␣gatt` | 0,1589 | -3,7023 | 0,02467 |
+
+> 💡 La sequenza a probabilità congiunta più alta è `␣latt ␣latt` — che è anche ciò che il greedy avrebbe scelto seguendo sempre l'argmax. Su questo esempio a due passi i due metodi concordano: il modello giocattolo, con un solo strato, non genera casi in cui il greedy si "intrappola". Con un modello vero, molti più passi e un vocabolario enorme, è invece frequente che la scelta migliore al passo 1 non sia quella che porta alla sequenza complessiva migliore — è esattamente il caso in cui il beam search, esplorando `B` ipotesi invece di una sola, trova un risultato che il greedy si sarebbe lasciato sfuggire.
+
+**Un esempio illustrativo di dove il greedy fallisce** (numeri di fantasia, non dal modello giocattolo, solo per l'intuizione): se al passo 1 il token `A` ha P=0,6 ma ogni sua continuazione ha P≤0,1 (P totale ≤0,06), mentre il token `B`, con P=0,5 solo leggermente inferiore, ha una continuazione con P=0,9 (P totale =0,45), il greedy sceglierebbe sempre `A` e resterebbe bloccato su una sequenza finale peggiore. Il beam search, tenendo *entrambi* i beam al passo 1, arriva comunque a scoprire la continuazione migliore di `B`.
 
 ---
 
-## 12. Addestramento: come il modello impara
+---
+
+## 2.12 Addestramento: come il modello impara
 
 ### La funzione di perdita
 
@@ -458,7 +493,7 @@ La cross-entropy non premia solo la risposta giusta: **punisce severamente la ce
 
 $$\frac{\partial \mathcal{L}}{\partial z_i} = p_i - \mathbb{1}[i = \text{target}]$$
 
-**Probabilità predetta meno probabilità vera.** Nient'altro. Per questo i framework implementano `cross_entropy` fusa con la softmax: è numericamente più stabile e computazionalmente banale. Le derivate di tutti gli altri componenti sono in §15.1.
+**Probabilità predetta meno probabilità vera.** Nient'altro. Per questo i framework implementano `cross_entropy` fusa con la softmax: è numericamente più stabile e computazionalmente banale. Le derivate di tutti gli altri componenti sono in §3.3.1.
 
 ### L'ottimizzatore
 
@@ -469,7 +504,7 @@ $$v_t = \beta_2 v_{t-1} + (1-\beta_2) g_t^2 \qquad \text{(varianza: quanto oscil
 
 $$w_{t+1} = w_t - \eta \frac{\hat{m}_t}{\sqrt{\hat{v}_t} + \epsilon} - \eta \lambda w_t$$
 
-L'effetto: parametri con gradienti stabili ricevono passi ampi; parametri con gradienti rumorosi ricevono passi cauti. L'ultimo termine (`weight decay`) tira i pesi verso zero, contrastando l'overfitting. Dettagli completi in §15.4.
+L'effetto: parametri con gradienti stabili ricevono passi ampi; parametri con gradienti rumorosi ricevono passi cauti. L'ultimo termine (`weight decay`) tira i pesi verso zero, contrastando l'overfitting. Dettagli completi in §3.3.4.
 
 ### Dettagli pratici che fanno la differenza
 
@@ -477,7 +512,7 @@ L'effetto: parametri con gradienti stabili ricevono passi ampi; parametri con gr
 - **Gradient clipping.** Se la norma del gradiente supera una soglia, la si riscala. Previene che un batch anomalo mandi in divergenza l'addestramento.
 - **Mixed precision.** Calcoli in bf16 con accumulo dei pesi in fp32: dimezza memoria e raddoppia velocità.
 - **Batch grandi.** Milioni di token per passo, aggregati su migliaia di GPU. Riduce il rumore della stima del gradiente.
-- **Parallelismo.** Data, tensor e pipeline parallel combinati (§20.2).
+- **Parallelismo.** Data, tensor e pipeline parallel combinati (§5.3.2).
 
 ---
 
@@ -539,7 +574,7 @@ Abbiamo attraversato l'intera architettura. Ecco le forme di ogni tensore lungo 
 
 Due forme meritano attenzione perché sono i colli di bottiglia dei modelli veri:
 
-- **`[T, T]`** dei punteggi — con T=8192 e 32 teste in bf16 sono 4,3 GB **per strato**. È ciò che FlashAttention elimina (§19).
+- **`[T, T]`** dei punteggi — con T=8192 e 32 teste in bf16 sono 4,3 GB **per strato**. È ciò che FlashAttention elimina (§5.2).
 - **`[T, V]`** dei logit — con V=128.000 sono gigabyte. Per questo in inferenza si calcolano solo per l'ultima posizione.
 
 Tenere a mente queste forme rende leggibile tutto il resto del manuale. Ogni ottimizzazione che vedremo — GQA, KV cache, quantizzazione, PagedAttention — è un modo di rendere questi **stessi** passaggi più veloci o meno affamati di memoria. Non sono passaggi diversi.
