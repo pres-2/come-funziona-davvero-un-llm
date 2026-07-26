@@ -47,6 +47,12 @@ Un neurone con due input, pesi `w = (0.5, -0.2)`, bias `b = 0.1`, attivazione si
 
 Questo è **esattamente** il conto che rifaremo, su scala enormemente più grande, in ogni proiezione lineare del Transformer (`Q = X W_Q`, il feed-forward in §2.8, il router MoE): la matematica di fondo non cambia, cambiano solo le dimensioni e cosa il neurone impara a riconoscere.
 
+
+![Un neurone artificiale: pesa gli input, li somma con un bias, schiaccia il risultato con un'attivazione non lineare.](../assets/diagrams/neurone-singolo.svg)
+
+*Le tre operazioni in sequenza, con i numeri dell'esempio sopra: `z = 0.5` dopo pesatura e somma, `y = 0.6225` dopo la sigmoide.*
+
+
 ---
 
 ## 1.2 Una rete a strati: il forward pass
@@ -59,15 +65,11 @@ $$\mathbf{h} = f(W_1 \mathbf{x} + \mathbf{b}_1), \qquad y = f(\mathbf{w}_2 \cdot
 
 ### ▸ Esempio: 2 input → 2 neuroni nascosti → 1 output
 
-```
-x1 ──┬────────┐
-     │        │
-x2 ──┼───┐    │
-     │   │    │
-    [h1] [h2]        strato nascosto (sigmoide)
-      \   /
-      [ o ]           strato di uscita (sigmoide)
-```
+
+![Rete a due strati: due input si collegano a due neuroni nascosti (sigmoide), che si combinano in un unico output (sigmoide). Ogni arco è pesato; ogni neurone ha un proprio bias.](../assets/diagrams/rete-2-2-1.svg)
+
+*La stessa rete, con pesi e bias dell'esempio numerico sotto: 4 pesi fra input e strato nascosto, 2 pesi fra strato nascosto e uscita, un bias per ciascuno dei tre neuroni computanti.*
+
 
 Pesi e bias:
 

@@ -1,0 +1,39 @@
+<svg viewBox="0 0 580 250" xmlns="http://www.w3.org/2000/svg" role="img"><style>text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif}.lbl{font-size:14px;font-weight:600;fill:#1c1b19;text-anchor:middle}.sub{font-size:10.5px;fill:#6b6862;text-anchor:middle}.res{font-size:12px;font-weight:700;text-anchor:middle}.res.good{fill:#2f6f5e}.res.bad{fill:#a33b32}.hi{font-size:16px;font-weight:700;fill:#a8622a;text-anchor:middle}.hd{font-size:12px;font-weight:700;fill:#6b6862;text-anchor:middle;letter-spacing:.06em}.b{stroke-width:1.5}.b.acc{fill:#e4efea;stroke:#2f6f5e}.b.dead{fill:#efece7;stroke:#e0ddd6}.b.soft{fill:#e8ecf3;stroke:#4a5b7a}.arr{stroke:#6b6862;stroke-width:1.6;fill:none}.ahd{fill:#6b6862}</style><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ahd"/></marker></defs>
+
+<rect class="b soft" x="210" y="8" width="160" height="34" rx="6"/>
+<text class="lbl" x="290" y="30">domanda</text>
+
+<path class="arr" d="M 250,42 L 80,68" marker-end="url(#ah)"/>
+<path class="arr" d="M 275,42 L 220,68" marker-end="url(#ah)"/>
+<path class="arr" d="M 305,42 L 360,68" marker-end="url(#ah)"/>
+<path class="arr" d="M 330,42 L 500,68" marker-end="url(#ah)"/>
+
+<rect class="b acc" x="20" y="68" width="120" height="56" rx="8"/>
+<text class="lbl" x="80" y="90">A</text>
+<text class="sub" x="80" y="104">ragionamento</text>
+<text class="res good" x="80" y="119">→ 42 ✓</text>
+
+<rect class="b acc" x="160" y="68" width="120" height="56" rx="8"/>
+<text class="lbl" x="220" y="90">B</text>
+<text class="sub" x="220" y="104">ragionamento</text>
+<text class="res good" x="220" y="119">→ 42 ✓</text>
+
+<rect class="b dead" x="300" y="68" width="120" height="56" rx="8"/>
+<text class="lbl" x="360" y="90">C</text>
+<text class="sub" x="360" y="104">ragionamento</text>
+<text class="res bad" x="360" y="119">→ 17 ✗</text>
+
+<rect class="b acc" x="440" y="68" width="120" height="56" rx="8"/>
+<text class="lbl" x="500" y="90">D</text>
+<text class="sub" x="500" y="104">ragionamento</text>
+<text class="res good" x="500" y="119">→ 42 ✓</text>
+
+<path class="arr" d="M 80,124 L 250,182" marker-end="url(#ah)"/>
+<path class="arr" d="M 220,124 L 270,182" marker-end="url(#ah)"/>
+<path class="arr" d="M 360,124 L 310,182" marker-end="url(#ah)"/>
+<path class="arr" d="M 500,124 L 330,182" marker-end="url(#ah)"/>
+
+<rect class="b soft" x="200" y="182" width="180" height="50" rx="8"/>
+<text class="hd" x="290" y="202">MAGGIORANZA</text>
+<text class="hi" x="290" y="224">→ 42</text>
+</svg>

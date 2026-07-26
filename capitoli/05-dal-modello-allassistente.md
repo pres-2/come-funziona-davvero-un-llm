@@ -188,16 +188,9 @@ Il PRM permette di **potare presto** i rami di ragionamento sbagliati, invece di
 Nessun verificatore. Genera N risposte a temperatura moderata, prendi la maggioranza.
 
 
-```
-domanda → ragionamento A → 42  ✓
-          ragionamento B → 42  ✓
-          ragionamento C → 17  ✗
-          ragionamento D → 42  ✓
-                             ↓
-                         maggioranza → 42
-```
+![Majority voting: quattro ragionamenti indipendenti sulla stessa domanda, tre convergono su 42, uno sbaglia — vince la maggioranza.](../assets/diagrams/maggioranza-voto.svg)
 
-> 💡 Gli errori divergono in direzioni diverse (infiniti modi di sbagliare), le risposte corrette convergono (un modo solo di avere ragione). La maggioranza filtra il rumore.
+*Gli errori divergono in direzioni diverse (infiniti modi di sbagliare), le risposte corrette convergono (un modo solo di avere ragione). La maggioranza filtra il rumore.*
 
 
 
@@ -250,26 +243,9 @@ Limiti: è statico e lineare. Se il modello imbocca un ragionamento sbagliato al
 **Self-Taught Reasoner** è un ciclo di auto-miglioramento:
 
 
-```
-                  il modello genera
-                 ragionamento + risposta
-                          │
-            ┌─────────────┴─────────────┐
-            │                           │
-     risposta CORRETTA           risposta SBAGLIATA
-            │                           │
-   salva (domanda,              fornisci la risposta
-   ragionamento,                come "hint", chiedi di
-   risposta)                    ragionare a ritroso
-            │                           │
-            └─────────────┬─────────────┘
-                           ↓
-          fine-tuning supervisionato sul dataset raccolto
-                           ↓
-                       ↻ ripeti
-```
+![STaR: il modello genera ragionamento e risposta; se corretta si salva, se sbagliata si usa come "hint" per ragionare a ritroso; entrambi i rami alimentano un fine-tuning che chiude il ciclo.](../assets/diagrams/star-loop.svg)
 
-> 💡 Il ramo con l'*hint* («rationalization») è la parte astuta: recupera segnale anche dai fallimenti, che altrimenti andrebbero persi.
+*Il ramo con l'hint ("rationalization") è la parte astuta: recupera segnale anche dai fallimenti, che altrimenti andrebbero persi.*
 
 
 

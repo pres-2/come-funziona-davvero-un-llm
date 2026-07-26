@@ -1,0 +1,36 @@
+<svg viewBox="0 0 560 320" xmlns="http://www.w3.org/2000/svg" role="img"><style>text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif}.lbl{font-size:13px;font-weight:600;fill:#1c1b19;text-anchor:middle}.sub{font-size:10.5px;fill:#6b6862;text-anchor:middle}.ann{font-size:11px;fill:#6b6862;text-anchor:middle}.b{stroke-width:1.5}.b.acc{fill:#e4efea;stroke:#2f6f5e}.b.warm{fill:#f7ebe0;stroke:#a8622a}.b.soft{fill:#e8ecf3;stroke:#4a5b7a}.arr{stroke:#6b6862;stroke-width:1.6;fill:none}.arr.loop{stroke:#a8622a;stroke-width:1.5;stroke-dasharray:6 4;fill:none}.ahd{fill:#6b6862}.ahd.loop{fill:#a8622a}.loopl{font-size:11px;fill:#a8622a;font-weight:600}</style><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ahd"/></marker><marker id="ahl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="ahd loop"/></marker></defs>
+
+<rect class="b soft" x="180" y="10" width="200" height="42" rx="8"/>
+<text class="lbl" x="280" y="28">il modello genera</text>
+<text class="sub" x="280" y="43">ragionamento + risposta</text>
+
+<path class="arr" d="M 240,52 L 140,90" marker-end="url(#ah)"/>
+<path class="arr" d="M 320,52 L 420,90" marker-end="url(#ah)"/>
+
+<rect class="b acc" x="40" y="90" width="200" height="40" rx="8"/>
+<text class="lbl" x="140" y="114">risposta CORRETTA</text>
+
+<rect class="b warm" x="320" y="90" width="200" height="40" rx="8"/>
+<text class="lbl" x="420" y="114">risposta SBAGLIATA</text>
+
+<path class="arr" d="M 130,130 L 130,170" marker-end="url(#ah)"/>
+<path class="arr" d="M 430,130 L 430,170" marker-end="url(#ah)"/>
+
+<rect class="b acc" x="20" y="170" width="220" height="52" rx="8"/>
+<text class="lbl" x="130" y="192">salva (domanda,</text>
+<text class="lbl" x="130" y="208">ragionamento, risposta)</text>
+
+<rect class="b warm" x="320" y="170" width="220" height="52" rx="8"/>
+<text class="lbl" x="430" y="192">usa come "hint",</text>
+<text class="lbl" x="430" y="208">ragiona a ritroso</text>
+
+<path class="arr" d="M 160,222 L 260,250" marker-end="url(#ah)"/>
+<path class="arr" d="M 400,222 L 300,250" marker-end="url(#ah)"/>
+
+<rect class="b soft" x="140" y="250" width="280" height="44" rx="8"/>
+<text class="lbl" x="280" y="268">fine-tuning supervisionato</text>
+<text class="sub" x="280" y="283">sul dataset raccolto</text>
+
+<path class="arr loop" d="M 140,272 L 24,272 L 24,31 L 179,31" marker-end="url(#ahl)"/>
+<text class="loopl" x="30" y="150" style="text-anchor:start">↻ ripeti</text>
+</svg>
