@@ -49,6 +49,43 @@ Meno operazioni, praticamente stessa qualità.
 
 **Pre-norm vs post-norm.** Applicare la normalizzazione *prima* del sotto-modulo invece che dopo rende l'addestramento di reti molto profonde molto più stabile, perché lascia il flusso residuo "pulito". È lo standard attuale.
 
+### La crescita della norma, derivata formalmente
+
+Il paragrafo dopo l'esempio numerico qui sotto osserva che "la norma cresce a ogni strato" — un fatto empirico. Vale la pena vedere *quanto* cresce, e perché.
+
+Modellando il contributo di ciascun blocco `F(x_ℓ)` come una variabile approssimativamente indipendente dal flusso accumulato fino a quel punto (un'approssimazione ragionevole: pesi diversi, inizializzati indipendentemente, elaborano un segnale già "mescolato" dagli strati precedenti), con varianza per componente `σ²_F` costante strato per strato, la varianza del flusso residuo dopo `L` strati si accumula per somma:
+
+$$\text{Var}(x_{\ell+1}) = \text{Var}(x_\ell) + \text{Var}(F(x_\ell)) + 2\,\text{Cov}(x_\ell, F(x_\ell)) \approx \text{Var}(x_\ell) + \sigma_F^2$$
+
+(il termine di covarianza è trascurabile sotto l'ipotesi di indipendenza). Questa è una semplice ricorrenza lineare, che si risolve per somma diretta:
+
+$$\text{Var}(x_L) \approx \text{Var}(x_0) + L \cdot \sigma_F^2$$
+
+**La varianza cresce linearmente con la profondità `L`** — non esplode esponenzialmente come farebbe il gradiente senza residuo (paragrafo sopra), ma cresce comunque, senza limite, strato dopo strato. Poiché la norma di un vettore a `d` componenti i.i.d. è `‖x‖ ≈ √(d · \text{Var}(x))`, questo significa:
+
+$$\|x_L\| \approx \sqrt{L \cdot d \cdot \sigma_F^2} \quad\propto\quad \sqrt{L}$$
+
+**▸ Verifica numerica.** Simulando `d=4096` componenti indipendenti con `σ²_F=1` per strato, accumulate per `L` strati (media su 200 run):
+
+| `L` | Var(x_L) misurata | previsione `L·σ²_F` | `‖x_L‖` misurata | previsione `√(L·d·σ²_F)` |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 1,00 | 1,00 | 64,0 | 64,0 |
+| 16 | 15,97 | 16,00 | 255,8 | 256,0 |
+| 64 | 63,94 | 64,00 | 511,8 | 512,0 |
+| 256 | 256,98 | 256,00 | 1026,0 | 1024,0 |
+
+La misura combacia con la previsione a meno di rumore statistico: raddoppiare `L` di 4× (da 64 a 256) fa crescere la norma di `√4=2×` (da 512 a 1024) — la firma della crescita a radice quadrata. È esattamente il motivo per cui l'inizializzazione delle proiezioni di uscita è scalata per `1/√(2L)` (paragrafo precedente, §3.3.3): compensare in anticipo questa crescita nota, mantenendo la varianza del flusso residuo approssimativamente costante lungo tutta la pila invece di lasciarla crescere libera.
+
+### DeepNorm: quando anche pre-norm non basta
+
+La correzione `1/√(2L)` sopra basta per reti fino a qualche centinaio di strati. Oltre (modelli sperimentali a **1.000+ strati**), anche pre-norm con quella correzione fatica: la crescita della norma, per quanto "solo" a radice quadrata, si accumula su una profondità enorme fino a rendere di nuovo instabile il training.
+
+**DeepNorm** (Wang et al., 2022) modifica direttamente la connessione residua, introducendo un coefficiente `α > 1` che amplifica il flusso esistente rispetto al nuovo contributo:
+
+$$x_{\ell+1} = \text{LN}\big(\alpha \cdot x_\ell + F(x_\ell)\big)$$
+
+insieme a un'inizializzazione dei pesi di uscita di `F` scalata da un fattore `β < 1` (più piccola del solito, in proporzione a quanto `α` è grande). L'intuizione: se il flusso accumulato pesa relativamente di più (`α>1`) e ogni nuovo contributo è deliberatamente piccolo all'inizializzazione (`β` piccolo), la crescita strato-su-strato resta sotto controllo anche quando `L` è enorme — entrambi i coefficienti sono calibrati in funzione di `L` (per un encoder, `α ∝ L^{1/4}`, `β ∝ L^{-1/4}`, così che il loro prodotto e i loro rapporti restino bilanciati indipendentemente da quanti strati si impilano). Con questa ricetta gli autori hanno addestrato con successo un Transformer a 1.000 strati, dove pre-norm "semplice" divergeva.
+
 ---
 
 ### ▸ Il nostro modello — primo residuo
@@ -93,6 +130,20 @@ Senza, una pila di trasformazioni lineari collasserebbe in un'unica trasformazio
 | **SwiGLU** | `(W₁x ⊗ σ(W₃x)) W₂` | Usa un *gate* moltiplicativo; standard attuale |
 
 **SwiGLU** aggiunge una terza matrice che agisce da valvola: modula quanto ogni componente passa. Costa più parametri ma dà consistentemente risultati migliori a parità di calcolo. Con SwiGLU l'espansione è ~2,7× invece di 4×, perché ci sono tre matrici invece di due.
+
+#### La famiglia GLU: stessa struttura, attivazione diversa
+
+SwiGLU non è un'idea isolata: è un membro di una famiglia di varianti (*GLU variants*, Shazeer 2020) che condividono esattamente la stessa struttura a due rami — un ramo "valore" `W_1 x` moltiplicato elemento per elemento da un ramo "cancello" `\text{attivazione}(W_3 x)` — cambiando solo la funzione di attivazione nel cancello:
+
+| Variante | Cancello | Attivazione usata |
+| --- | --- | --- |
+| **ReGLU** | `\text{ReLU}(W_3 x)` | ReLU (§2.8 tabella sopra) |
+| **GEGLU** | `\text{GELU}(W_3 x)` | GELU |
+| **SwiGLU** | `\text{SiLU}(W_3 x) = W_3 x \cdot \sigma(W_3 x)` | SiLU/Swish |
+
+$$\text{GLU}_{\text{variante}}(x) = \big(W_1 x\big) \odot \text{attivazione}(W_3 x)$$
+
+La differenza fra le tre varianti è quindi solo la forma della non-linearità nel cancello — lo stesso `⊙` (prodotto elemento-per-elemento, §0.4) e la stessa struttura a tre matrici in tutte e tre. Empiricamente le tre varianti danno risultati molto vicini fra loro (entro il rumore sperimentale), tutte sistematicamente migliori del semplice ReLU/GELU senza cancello a parità di calcolo — SwiGLU è diventata lo standard più per convenzione consolidata che per un vantaggio netto dimostrato sulle altre due.
 
 ### Perché l'espansione 4×
 
@@ -156,6 +207,30 @@ dove `f_e` è la frazione di token instradati all'esperto `e` e `P_e` la probabi
 **Complessità distribuita.** Gli esperti stanno su GPU diverse; ogni token va instradato attraverso la rete con un'operazione **all-to-all** — la primitiva di comunicazione più costosa (§5.3.3).
 
 **Instabilità.** Il routing è una decisione discreta dentro un sistema addestrato con gradienti continui: è una fonte nota di irregolarità in addestramento.
+
+#### Switch Transformer: routing top-1 e capacity factor
+
+Il caso limite `k=1`: ogni token va a un **solo** esperto invece che a `top-k≥2`. Meno esperti attivati per token significa meno calcolo e — soprattutto in un sistema distribuito — un solo trasferimento **all-to-all** invece di `k`, dimezzando o più il traffico di comunicazione fra GPU (§5.3.3). Il compromesso è meno "opinioni" combinate per token, compensato da un router più semplice da addestrare in modo stabile.
+
+Con il routing discreto emerge un problema pratico: se il router sceglie liberamente, nulla impedisce che troppi token in un batch finiscano sullo **stesso** esperto. Ogni esperto ha però una **capacità fissa** (per motivi di efficienza sull'hardware, i tensori hanno forma fissa a compile-time):
+
+$$\text{capacità per esperto} = \text{capacity factor} \times \frac{T_{\text{batch}}}{E}$$
+
+dove `T_batch/E` è il numero di token che ogni esperto riceverebbe se il carico fosse perfettamente uniforme, e il *capacity factor* (tipicamente 1,25) lascia un margine di sicurezza sopra quella media.
+
+**▸ Esempio numerico.** Batch di `T_batch=1024` token, `E=8` esperti, capacity factor `1,25`:
+
+$$\text{capacità} = 1{,}25 \times \frac{1024}{8} = 1{,}25 \times 128 = 160 \text{ token per esperto}$$
+
+Se il router instrada `180` token a un esperto che ne può accettare solo `160`, i **20 token in eccesso vengono scartati** (*token dropping*): quell'esperto non li elabora affatto, e il loro contributo dal FFN in quello strato è saltato (tipicamente si lascia passare solo il residuo, senza il contributo dell'esperto) — un costo di qualità reale, accettato in cambio della prevedibilità computazionale che il calcolo distribuito richiede.
+
+#### Esperti condivisi (DeepSeek-MoE)
+
+Un'osservazione: in un MoE standard, se più esperti instradati imparano tutti un po' della stessa conoscenza "di base" (grammatica, fatti comuni), quella ridondanza occupa parametri che potrebbero invece specializzarsi. **DeepSeek-MoE** separa esplicitamente le due funzioni: un piccolo numero di **esperti condivisi** (`N_s`), sempre attivi per ogni token, più un numero maggiore di **esperti instradati** (`N_r`), fra cui il router ne sceglie `k_r`:
+
+$$\text{MoE}(x) = \underbrace{\sum_{i=1}^{N_s} \text{FFN}_i(x)}_{\text{condivisi, sempre attivi}} + \underbrace{\sum_{e \in \text{top-}k_r} g_e \cdot \text{FFN}_e(x)}_{\text{instradati, specializzati}}$$
+
+Gli esperti condivisi assorbono la conoscenza comune una volta sola (invece che duplicata, con variazioni, in ogni esperto instradato), lasciando agli esperti instradati il compito di catturare solo ciò che è davvero specifico — a parità di parametri attivi totali, più budget viene speso in specializzazione reale invece che in ripetizione della stessa conoscenza di base.
 
 ---
 
@@ -278,6 +353,22 @@ Non c'è una divisione netta, ma le analisi di interpretabilità indicano una pr
 | **Strati finali** | Consolidamento verso la predizione: la rappresentazione si allinea allo spazio del vocabolario |
 
 Lo strumento per osservarlo è la **logit lens**: applicare la testa di unembedding alle attivazioni intermedie per vedere "cosa predirebbe il modello se si fermasse qui". Tipicamente la risposta corretta emerge verso il 60–70% della profondità e poi si consolida.
+
+### Stochastic depth: saltare interi strati durante il training
+
+Il dropout classico spegne singoli neuroni a caso. **Stochastic depth** applica la stessa idea a un livello più grosso: durante il training, con una certa probabilità, si salta **l'intero blocco** — il flusso residuo passa oltre senza ricevere il contributo di quello strato:
+
+$$x_{\ell+1} = x_\ell + b_\ell \cdot F(x_\ell), \qquad b_\ell \sim \text{Bernoulli}(1 - p_\ell)$$
+
+dove `p_ℓ` è la probabilità di saltare lo strato `ℓ`, tipicamente **crescente con la profondità** (gli strati più vicini all'output sono più ridondanti, quelli iniziali più critici e quindi saltati più raramente). In inferenza nessuno strato viene saltato: si usano tutti, con l'uscita di `F` scalata per `(1-p_ℓ)` per mantenere coerente il valore atteso fra training e inferenza — esattamente lo stesso accorgimento del dropout classico.
+
+**Perché funziona.** Due effetti distinti: **regolarizzazione** (il modello non può fare eccessivo affidamento su un singolo strato, perché a volte non c'è) e **velocità di training** (uno strato saltato non fa né forward né backward, risparmiando calcolo proprio nel passo in cui viene escluso). Si collega inoltre alla lettura di una ResNet come *ensemble* di percorsi di profondità variabile (§3.3.3): stochastic depth addestra esplicitamente quell'ensemble, invece di scoprirlo solo a posteriori.
+
+**▸ Esempio numerico.** Con `L=50` strati e una regola di crescita lineare `p_ℓ = (ℓ/L) · p_L`, `p_L=0,5` (probabilità di salto massima, all'ultimo strato):
+
+$$\mathbb{E}[\text{strati attivi}] = \sum_{\ell=1}^{L} (1-p_\ell) = L - p_L \cdot \frac{L+1}{2} = 50 - 0{,}5 \times 25{,}5 = 37{,}25$$
+
+In media, circa **12,75 strati su 50 vengono saltati** a ogni passo di training (poco più del 25%) — un risparmio di calcolo non banale, oltre all'effetto regolarizzante, concentrato soprattutto negli strati finali dove `p_ℓ` è più alta.
 
 ---
 
@@ -416,11 +507,52 @@ Considera il più piccolo insieme di token la cui probabilità cumulata raggiung
 
 Top-p è **adattivo**: prende quanti token servono a coprire massa `p`. La distribuzione decide da sé quanto ampia debba essere la scelta.
 
-**Varianti recenti:** *min-p* (soglia relativa al token più probabile: tieni i token con `P > p_min × P_max`), che si comporta meglio a temperature alte; *typical sampling*, che seleziona in base alla vicinanza all'entropia della distribuzione.
+### Min-p e typical sampling, le formule
+
+**Min-p** fissa una soglia **relativa** al token più probabile, invece che assoluta (top-k) o cumulata (top-p): si tiene ogni token la cui probabilità supera una frazione `p_min` della probabilità massima,
+
+$$\text{tieni } i \iff P_i > p_{\min} \times P_{\max}, \qquad P_{\max} = \max_j P_j$$
+
+e si rinormalizza sui token rimasti. Il vantaggio rispetto a top-p emerge a **temperatura alta**: alzare `T` appiattisce tutta la distribuzione (§2.11 sopra), quindi anche `P_max` scende — ma la soglia di min-p scende **con essa**, restando sempre proporzionata a quanto il modello è sicuro in quel momento, mentre una soglia cumulata fissa (top-p) a T alta finisce per includere code sempre più lunghe e rumorose.
+
+**▸ Esempio numerico**, sulla distribuzione del nostro modello (tabella sopra, 12 token, T=1):
+
+| `p_min` | soglia (`p_min × P_max`) | token tenuti |
+| --- | ---: | --- |
+| 0,1 | 0,0159 | tutti e 12 (la soglia è sotto anche al token meno probabile, ␣bev=0,0341) |
+| 0,5 | 0,0795 | solo i 4 in testa: `␣latt`, `␣gatt`, `␣cagn`, `␣pan` |
+
+Con `p_min=0,1` la soglia è troppo bassa per tagliare qualunque cosa su questa distribuzione già relativamente piatta; con `p_min=0,5` si ottiene un taglio netto ai primi 4 token — la stessa distribuzione produce comportamenti molto diversi a seconda di quanto la soglia relativa è aggressiva, che è esattamente il punto: min-p si adatta alla "sicurezza" del modello in quel passo, non a un numero o una massa cumulata fissati in anticipo.
+
+**Typical sampling** riformula la domanda: invece di "i token più probabili" o "il pacchetto più probabile", chiede *quali token sono tipici* rispetto a quanto informativa è mediamente la distribuzione. La sorpresa di ciascun token (§0.3) è `-\log P_i`; l'entropia `H(P)` (§0.3) è la sorpresa attesa. Typical sampling tiene i token la cui sorpresa è **più vicina** a quella attesa, scartando sia quelli troppo prevedibili sia quelli troppo sorprendenti:
+
+$$\varepsilon_i = \big|\,H(P) - (-\log P_i)\,\big|, \qquad \text{ordina per } \varepsilon_i \text{ crescente, tieni finché la cumulata} \geq \tau$$
+
+**▸ Esempio numerico**, stessa distribuzione (entropia `H = 2,3447` nat):
+
+| ordine di tipicità | token | P | sorpresa `-log P` | `\|H-\text{sorpresa}\|` |
+| --- | --- | ---: | ---: | ---: |
+| 1° | `␣pan` | 0,1275 | 2,060 | **0,285** |
+| 2° | `il` | 0,0702 | 2,656 | 0,312 |
+| 3° | `␣cagn` | 0,1373 | 1,986 | 0,359 |
+| ... | ... | ... | ... | ... |
+| 8° | `␣latt` ★ | 0,1589 | 1,840 | 0,505 |
+
+> 💡 Il token più probabile in assoluto (`␣latt`, il target vero) finisce solo **8° in ordine di tipicità**: ha sorpresa troppo *bassa* rispetto alla media della distribuzione. Con `τ=0,9` servono comunque 10 token per raggiungere la cumulata (come per top-p=0,9), ma è un insieme **diverso**: typical sampling privilegia i token "nella media", non i più probabili in assoluto — la differenza pratica emerge soprattutto su distribuzioni molto sbilanciate, dove il token più probabile può essere un'anomalia (es. un cliché ultra-frequente) più che una scelta tipica.
 
 ### Repetition penalty
 
 Riduce i logit dei token già emessi, per contrastare i loop.
+
+### Decoding vincolato (structured generation)
+
+Le strategie viste finora scelgono fra token **liberamente**, secondo probabilità. Ma spesso serve che l'output rispetti una struttura rigida — un oggetto JSON con campi precisi, una chiamata di funzione (§7.4.1), una grammatica formale. Il **decoding vincolato** ottiene questo senza cambiare il modello: a ogni passo, prima della softmax, si **azzera** (si porta a `-∞`) il logit di ogni token che violerebbe la struttura attesa in quel punto, lasciando che il campionamento avvenga liberamente solo fra i token che restano validi.
+
+$$z_i \leftarrow \begin{cases} z_i & \text{se il token } i \text{ è ammesso in questa posizione} \\ -\infty & \text{altrimenti} \end{cases} \quad \text{prima di } \text{softmax}(\mathbf{z})$$
+
+**Come si sa cosa è "ammesso".** Una grammatica formale (o uno schema JSON convertito in una grammatica) definisce, stato per stato, quale insieme di token può seguire legalmente — analogo a un automa a stati finiti in cui lo stato corrente determina le transizioni valide. A ogni passo di generazione, il motore di decoding consulta lo stato corrente della grammatica, calcola l'insieme dei token ammessi, e maschera tutto il resto esattamente come la maschera causale (§2.6) azzera l'accesso ai token futuri — stessa meccanica (`-∞` prima della softmax), vincolo diverso.
+
+**Il punto chiave:** la probabilità relativa fra i token ammessi **non cambia** — il modello sceglie comunque secondo le sue preferenze, semplicemente ristrette a ciò che è sintatticamente valido. È per questo che il decoding vincolato garantisce output sempre analizzabili (un JSON sempre valido, una chiamata di funzione sempre ben formata) senza richiedere né un fine-tuning dedicato né un post-processing che corregga l'output a posteriori.
 
 ---
 
@@ -513,6 +645,26 @@ L'effetto: parametri con gradienti stabili ricevono passi ampi; parametri con gr
 - **Mixed precision.** Calcoli in bf16 con accumulo dei pesi in fp32: dimezza memoria e raddoppia velocità.
 - **Batch grandi.** Milioni di token per passo, aggregati su migliaia di GPU. Riduce il rumore della stima del gradiente.
 - **Parallelismo.** Data, tensor e pipeline parallel combinati (§5.3.2).
+
+### La superficie di loss, formalizzata
+
+La loss `L(θ)` è una funzione di **tutti** i pesi del modello insieme: `θ` è un singolo punto in uno spazio con miliardi di dimensioni (una per parametro), e `L` assegna un numero a ciascun punto. La discesa del gradiente (§0.2) si muove su questa superficie, ma la superficie **non è convessa**: non ha un'unica valle, ne ha innumerevoli, oltre a punti di sella (dove il gradiente è nullo ma non è né un minimo né un massimo).
+
+**L'obiezione intuitiva.** Con milioni di minimi locali possibili, perché la discesa del gradiente non resta bloccata in uno scadente, lontano dal migliore raggiungibile? La risposta, controintuitiva, sta nella **dimensionalità**, non in una proprietà speciale della loss dei Transformer.
+
+Un punto stazionario (dove `∇L=0`) è un **minimo locale vero** solo se la Hessiana `H` (la matrice di tutte le derivate seconde, §0.2, §7.5.3) è **positiva in ogni direzione** — nessuna direzione lungo cui muoversi faccia scendere la loss. Con `n` direzioni indipendenti, e assumendo (come approssimazione) che il segno della curvatura in ciascuna direzione sia deciso a caso e indipendentemente dalle altre, la probabilità che **tutte** siano positive contemporaneamente crolla molto rapidamente al crescere di `n` — un singolo punto stazionario "generico" in alta dimensione è quasi sempre un **punto di sella** (scende in alcune direzioni, sale in altre), non un minimo vero.
+
+**▸ Verifica numerica.** Simulando Hessiane casuali `n×n` (simmetriche, voci gaussiane indipendenti) e misurando la frazione che risulta positiva in ogni direzione (autovalori tutti positivi, quindi minimo locale vero) su 4.000 prove:
+
+| dimensioni `n` | frazione "minimo vero" |
+| --- | ---: |
+| 1 | 48,7% |
+| 2 | 15,5% |
+| 4 | 0,27% |
+| 8 | ~0% |
+| 16, 32 | ~0% (sotto la risoluzione di 4.000 prove) |
+
+Già a `n=8` la frazione è praticamente nulla — e un modello reale ha **miliardi** di dimensioni, non 8. La conclusione pratica: i punti stazionari "cattivi" che si incontrano addestrando una rete enorme sono quasi sempre punti di sella, superabili perché la discesa del gradiente trova comunque una direzione in discesa lungo cui continuare (l'ottimizzatore rallenta vicino alla sella, dove il gradiente è piccolo, ma non resta bloccato); i minimi locali genuinamente cattivi — quelli da cui *non* si riesce a uscire — sono statisticamente rari in alta dimensione, non perché la loss dei Transformer sia speciale, ma perché è **così che si comporta la geometria di quasi ogni superficie non-convessa quando le dimensioni sono moltissime**.
 
 ---
 

@@ -196,6 +196,31 @@ $$\text{memoria} = 2 \times N_{\text{strati}} \times T \times d_{kv} \times \tex
 
 Per un modello da 70B con contesto lungo, questo arriva facilmente a decine di GB — spesso più dei pesi del modello stessi. È il motivo per cui esistono GQA e MQA (§2.6).
 
+### PagedAttention: la matematica dell'indirizzamento
+
+La KV cache di ogni sequenza cresce token dopo token, e la sua lunghezza finale non si conosce in anticipo. Allocarla **contigua** in memoria costringe a riservare in anticipo il caso peggiore (la lunghezza massima di contesto supportata), anche se la sequenza reale si ferma molto prima — memoria riservata ma mai usata, sprecata per **frammentazione**.
+
+**▸ Esempio numerico.** Contesto massimo `2048` token, sequenza reale lunga `220` token:
+
+| allocazione | slot riservati | spreco |
+| --- | ---: | ---: |
+| contigua (worst-case) | 2048 | **89,3%** |
+| a blocchi, `block_size=16` | `⌈220/16⌉ × 16 = 224` | **1,8%** |
+
+**PagedAttention** (§5.3) risolve questo esattamente come la memoria virtuale di un sistema operativo risolve lo stesso problema per la RAM: la KV cache è divisa in **blocchi di dimensione fissa** (`block_size`, tipicamente 16 token), allocati **non contigui** e assegnati alla sequenza solo mano a mano che servono. Ogni sequenza ha una **tabella delle pagine** che mappa il suo indice di blocco *logico* (0, 1, 2, ...) al blocco *fisico* effettivo in memoria (che può stare ovunque):
+
+$$\text{blocco\_logico}(i) = \left\lfloor \frac{i}{\text{block\_size}} \right\rfloor, \qquad \text{offset}(i) = i \bmod \text{block\_size}$$
+
+$$\text{blocco\_fisico} = \text{tabella\_pagine}[\text{sequenza}][\text{blocco\_logico}(i)]$$
+
+dove `i` è la posizione logica del token nella sequenza. Per leggere o scrivere la Key/Value del token `i`, si calcola prima a quale blocco logico appartiene e con quale offset (aritmetica pura, nessun accesso a memoria), poi si consulta la tabella delle pagine di quella sequenza per trovare **dove quel blocco vive fisicamente**, ed è lì — non in una posizione calcolabile direttamente dalla posizione logica — che si legge o scrive.
+
+**▸ Esempio di indirizzamento.** Token in posizione logica `i=37`, `block_size=16`:
+
+$$\text{blocco\_logico} = \lfloor 37/16 \rfloor = 2, \qquad \text{offset} = 37 \bmod 16 = 5$$
+
+Il token 37 è il 6° elemento (offset 5, contando da 0) del 3° blocco logico (indice 2) della sua sequenza — ma quel blocco logico 2 potrebbe fisicamente risiedere ovunque nella memoria GPU (es. nel blocco fisico 47, se è lì che l'allocatore lo ha messo): la tabella delle pagine è l'unica cosa che collega le due cose. Esattamente questa indirezione è ciò che permette il **prefix caching** e la condivisione copy-on-write discussi in §5.3: due sequenze con lo stesso prefisso possono avere voci di tabella diverse che puntano **allo stesso blocco fisico**, senza mai duplicare i dati.
+
 ### FlashAttention
 
 La matrice di attention `[T, T]` per T = 32.000 avrebbe un miliardo di elementi. Scriverla e rileggerla dalla memoria della GPU è il vero collo di bottiglia — non i FLOP.

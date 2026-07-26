@@ -22,7 +22,7 @@ Un LLM sa solo ciò che era nei suoi dati di addestramento, congelato al momento
 
 ### 7.1.1 Embedding per la ricerca semantica
 
-L'embedding del vocabolario (§1.4) mappa *token* in vettori, addestrato a predire il token successivo. Per il retrieval serve un embedding diverso: mappare **frasi o documenti interi** in vettori tali che testi semanticamente simili abbiano vettori vicini — indipendentemente dalle parole esatte usate.
+L'embedding del vocabolario (§2.4) mappa *token* in vettori, addestrato a predire il token successivo. Per il retrieval serve un embedding diverso: mappare **frasi o documenti interi** in vettori tali che testi semanticamente simili abbiano vettori vicini — indipendentemente dalle parole esatte usate.
 
 L'obiettivo di addestramento non è più predire il prossimo token, ma il **contrastive learning**: dato un testo di query e un testo "positivo" (rilevante) più alcuni testi "negativi" (irrilevanti), si vuole che la similarità coseno (§0.1) fra query e positivo sia alta, e quella con i negativi bassa. La loss standard è **InfoNCE**:
 
@@ -100,7 +100,7 @@ LoRA e QLoRA (§1.6) sono le tecniche di *parameter-efficient fine-tuning* (PEFT
 
 ### 7.2.1 Adapter layers
 
-Si inserisce, dopo ogni strato del Transformer (o dopo l'attention e dopo il feed-forward), un piccolo blocco **bottleneck**: proietta da `d_model` a una dimensione ridotta `r`, applica una non-linearità, riproietta a `d_model`, e si somma al flusso residuo (§1.7):
+Si inserisce, dopo ogni strato del Transformer (o dopo l'attention e dopo il feed-forward), un piccolo blocco **bottleneck**: proietta da `d_model` a una dimensione ridotta `r`, applica una non-linearità, riproietta a `d_model`, e si somma al flusso residuo (§2.7):
 
 $$\text{Adapter}(x) = x + W_{\text{up}}\, f(W_{\text{down}}\, x)$$
 
@@ -116,7 +116,7 @@ Due varianti che non aggiungono pesi dentro gli strati, ma agiscono sull'input:
 
 ### ▸ Confronto numerico: tutte le tecniche PEFT a confronto
 
-Su un modello con `d_model=4096`, `L=32` strati (parametri totali stimati con la regola `~12·L·d²` di §2.2.2: **6.442.450.944**, circa 6,4 miliardi):
+Su un modello con `d_model=4096`, `L=32` strati (parametri totali stimati con la regola `~12·L·d²` di §3.2.2: **6.442.450.944**, circa 6,4 miliardi):
 
 | Tecnica | Formula parametri allenabili | Parametri (r/p come sotto) | % del modello |
 | --- | --- | ---: | ---: |
@@ -148,7 +148,7 @@ La guida, finora, tratta solo testo. Estendere un LLM ad altre modalità (immagi
 
 ### 7.3.1 Immagini come patch: il Vision Transformer
 
-Un'immagine si divide in una griglia di **patch** quadrate non sovrapposte; ogni patch, appiattita in un vettore, viene proiettata linearmente in `d_model` — esattamente la stessa operazione della matrice di embedding (§1.4), solo che l'input non è un ID discreto ma i pixel grezzi di quella patch:
+Un'immagine si divide in una griglia di **patch** quadrate non sovrapposte; ogni patch, appiattita in un vettore, viene proiettata linearmente in `d_model` — esattamente la stessa operazione della matrice di embedding (§2.4), solo che l'input non è un ID discreto ma i pixel grezzi di quella patch:
 
 $$\text{patch}_{i} \in \mathbb{R}^{P \times P \times 3} \quad\longrightarrow\quad \text{flatten} \quad\longrightarrow\quad \mathbb{R}^{P^2 \cdot 3} \quad\longrightarrow\quad W_{\text{patch}} \quad\longrightarrow\quad \mathbb{R}^{d_{\text{model}}}$$
 
@@ -156,7 +156,7 @@ $$\text{patch}_{i} \in \mathbb{R}^{P \times P \times 3} \quad\longrightarrow\qua
 
 $$n_{\text{patch}} = \left(\frac{224}{16}\right)^2 = 14^2 = 196 \text{ patch}, \qquad \dim(\text{patch appiattita}) = 16 \times 16 \times 3 = 768$$
 
-Ogni immagine diventa quindi una sequenza di **196 "token"**, ciascuno ottenuto proiettando linearmente un vettore a 768 dimensioni in `d_model` — dopodiché si aggiunge un positional encoding (§1.5, adattato a una griglia 2D) e la sequenza attraversa un Transformer **identico** nella struttura a quello testuale.
+Ogni immagine diventa quindi una sequenza di **196 "token"**, ciascuno ottenuto proiettando linearmente un vettore a 768 dimensioni in `d_model` — dopodiché si aggiunge un positional encoding (§2.5, adattato a una griglia 2D) e la sequenza attraversa un Transformer **identico** nella struttura a quello testuale.
 
 ### 7.3.2 Fusione precoce vs tardiva
 
@@ -165,13 +165,13 @@ Due modi di collegare la parte visiva al modello linguistico:
 - **Early fusion (fusione precoce):** i token immagine (dalla proiezione delle patch) vengono **interlacciati direttamente** nella stessa sequenza dei token di testo, ed elaborati insieme dallo stesso stack di strati — un unico flusso, una sola attention che vede tutto.
 - **Late fusion (fusione tardiva):** un encoder visivo separato (spesso un ViT pre-addestrato indipendentemente, es. CLIP) produce le sue rappresentazioni, che si collegano al modello linguistico tramite **cross-attention** dedicata (le Query vengono dal testo, Key/Value dall'encoder visivo) — due flussi, connessi solo in punti specifici.
 
-La fusione precoce è concettualmente più semplice e spesso più performante (l'attention può mescolare modalità liberamente fin dal primo strato), ma più costosa: ogni immagine aggiunge centinaia di "token" alla sequenza, con il costo quadratico dell'attention (§1.6) che se ne accorge.
+La fusione precoce è concettualmente più semplice e spesso più performante (l'attention può mescolare modalità liberamente fin dal primo strato), ma più costosa: ogni immagine aggiunge centinaia di "token" alla sequenza, con il costo quadratico dell'attention (§2.6) che se ne accorge.
 
 ### 7.3.3 Audio
 
 Due approcci paralleli a quelli visti per il testo e le immagini:
 
-- **Discretizzazione tramite codec neurali:** un codec (es. Encodec, SoundStream) comprime la forma d'onda in una sequenza di simboli discreti da un **codebook** appreso (concettualmente vicino a un vocabolario BPE, §1.3, ma per l'audio) — l'audio diventa allora una sequenza di "token audio" trattabile come testo.
+- **Discretizzazione tramite codec neurali:** un codec (es. Encodec, SoundStream) comprime la forma d'onda in una sequenza di simboli discreti da un **codebook** appreso (concettualmente vicino a un vocabolario BPE, §2.3, ma per l'audio) — l'audio diventa allora una sequenza di "token audio" trattabile come testo.
 - **Feature continue:** un encoder dedicato (es. quello di Whisper) trasforma l'audio in una sequenza di vettori continui, collegata al modello linguistico via cross-attention — lo stesso schema della fusione tardiva vista per le immagini.
 
 ---
@@ -182,13 +182,13 @@ Un LLM che si limita a generare testo diventa un **agente** quando il testo che 
 
 ### 7.4.1 Function calling
 
-Il modello viene addestrato (o guidato con prompt e decoding vincolato, §1.11) a produrre, quando serve, un output **strutturato** che rappresenta una chiamata di funzione invece di testo libero:
+Il modello viene addestrato (o guidato con prompt e decoding vincolato, §2.11) a produrre, quando serve, un output **strutturato** che rappresenta una chiamata di funzione invece di testo libero:
 
 ```json
 {"function": "get_weather", "arguments": {"city": "Roma", "unit": "celsius"}}
 ```
 
-L'applicazione che ospita il modello esegue davvero la funzione (il modello non ha accesso diretto a nulla: genera solo la *richiesta* di chiamata), e il risultato viene reinserito nel contesto perché il modello lo usi per continuare. La generazione vincolata (§1.11: azzerare la probabilità dei token che violerebbero uno schema JSON) è ciò che garantisce che l'output sia sempre sintatticamente valido.
+L'applicazione che ospita il modello esegue davvero la funzione (il modello non ha accesso diretto a nulla: genera solo la *richiesta* di chiamata), e il risultato viene reinserito nel contesto perché il modello lo usi per continuare. La generazione vincolata (§2.11: azzerare la probabilità dei token che violerebbero uno schema JSON) è ciò che garantisce che l'output sia sempre sintatticamente valido.
 
 ### 7.4.2 Il pattern ReAct
 
@@ -206,7 +206,7 @@ Ogni `Observation` (il risultato dell'azione) viene **reiniettato nel contesto**
 
 ### 7.4.3 Limiti architetturali per compiti multi-step lunghi
 
-La finestra di contesto è finita (§4.1, §1.6): ogni `Thought`/`Action`/`Observation` consuma token, e un compito con molti passi può esaurire il contesto disponibile prima di completarsi.
+La finestra di contesto è finita (§2.5): ogni `Thought`/`Action`/`Observation` consuma token, e un compito con molti passi può esaurire il contesto disponibile prima di completarsi.
 
 **▸ Esempio numerico.** Con un contesto di `128.000` token e circa `800` token consumati per ciclo completo Thought+Action+Observation:
 
@@ -241,7 +241,7 @@ Questi vettori si comportano, empiricamente, in modo sorprendentemente **algebri
 
 ### 7.5.3 Catastrophic forgetting, formalizzato
 
-Fine-tuning su un compito B, partendo da un modello già bravo su un compito A, tende a **degradare** le prestazioni su A. Il collegamento formale è con la curvatura della superficie di loss (già introdotta in astratto in §2.3.3 e §3.3 tramite gli autovalori della Jacobiana): vicino a un minimo `θ_A^*` della loss del compito A, l'espansione di Taylor al secondo ordine è
+Fine-tuning su un compito B, partendo da un modello già bravo su un compito A, tende a **degradare** le prestazioni su A. Il collegamento formale è con la curvatura della superficie di loss (già introdotta in astratto in §3.3.3 tramite gli autovalori della Jacobiana): vicino a un minimo `θ_A^*` della loss del compito A, l'espansione di Taylor al secondo ordine è
 
 $$L_A(\theta_A^* + \Delta) \approx L_A(\theta_A^*) + \tfrac{1}{2}\Delta^\top H_A \Delta$$
 

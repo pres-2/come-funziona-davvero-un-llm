@@ -8,7 +8,7 @@
 
 Il resto della guida usa vettori, derivate e probabilità come strumenti quotidiani. Se questi concetti ti sono già familiari, salta pure alla sezione 1. Se invece vuoi partire davvero da zero, questi tre blocchi bastano per seguire ogni formula del resto del testo — non serve altro.
 
-Non c'è nulla da "credere sulla fiducia": ogni idea qui sotto viene mostrata con un esempio numerico piccolo, verificabile a mano.
+Non c'è nulla da "credere sulla fiducia": ogni idea qui sotto viene mostrata con un esempio numerico piccolo, verificabile a mano. Chiude la Parte una tabella di consultazione rapida (§0.4) con tutti i simboli che ricorrono nella guida.
 
 ---
 
@@ -306,6 +306,51 @@ Ma quando **entrambe** le distribuzioni sono incerte — per esempio, la policy 
 
 ---
 
-Con questi tre blocchi — vettori e matrici, derivate e gradiente, probabilità ed entropia — hai tutto lo strumentario per seguire ogni formula della guida, comprese le derivazioni più dense del capitolo 3.3. Da qui si parte con il primo pezzo vero e proprio di un LLM: come si trasforma il testo in numeri.
+### 0.4 Notazione usata nella guida
+
+I tre blocchi precedenti bastano per seguire ogni formula della guida; questa sezione è solo un punto di consultazione rapida per ritrovare un simbolo incontrato capitoli fa, senza dover risalire alla sua definizione originale.
+
+**Dimensioni e conteggi**
+
+| Simbolo | Significato | Prima comparsa |
+| --- | --- | --- |
+| `d_model` (o `d`) | dimensione del vettore che rappresenta ogni token lungo tutto il modello | §2.4 |
+| `d_k`, `d_head` | dimensione dei vettori Query/Key/Value dentro una singola testa di attention | §2.6 |
+| `T` | lunghezza della sequenza (numero di token processati insieme) | §2.6 |
+| `V` | dimensione del vocabolario (numero di token possibili) | §2.3 |
+| `L` | numero di strati (blocchi Transformer) impilati | §2.9 |
+| `N` | numero di parametri del modello | §2.2 |
+| `D` | numero di token nel dataset di addestramento | §2.2 |
+| `C` | calcolo totale di addestramento, in FLOP (`C ≈ 6ND`) | §3.2 |
+| `r` | rango di una correzione a basso rango (LoRA e varianti) | §1.6 |
+
+**Operazioni**
+
+| Simbolo | Significato | Prima comparsa |
+| --- | --- | --- |
+| `a · b` | prodotto scalare fra due vettori | §0.1 |
+| `‖a‖` | norma (lunghezza) di un vettore | §0.1 |
+| `⊙` | prodotto elemento-per-elemento (Hadamard) fra due vettori/matrici della stessa forma | §2.8 |
+| `∇L` | gradiente della loss rispetto ai suoi parametri | §0.2 |
+| `∂y/∂x` | derivata parziale (o Jacobiana, se `y` ha più componenti) | §0.2 |
+| `ρ(J)` | raggio spettrale di una matrice Jacobiana (il modulo del suo autovalore più grande) | §3.3.3 |
+
+**Probabilità e training**
+
+| Simbolo | Significato | Prima comparsa |
+| --- | --- | --- |
+| `P(x)`, `p`, `q` | distribuzioni di probabilità (vera/target, o predetta dal modello) | §0.3 |
+| `H(p)` | entropia di una distribuzione | §0.3 |
+| `H(p,q)` | cross-entropy fra due distribuzioni (la loss di training) | §0.3, §2.12 |
+| `D_KL(p‖q)` | KL divergence, quanto `q` si discosta da `p` | §0.3, §4.1 |
+| `θ` | l'insieme di tutti i pesi allenabili del modello | §2.12 |
+| `τ` | temperatura (softmax/campionamento, o loss contrastiva InfoNCE) | §2.11, §7.1.1 |
+| `E[·]` | valore atteso (media pesata per la probabilità) | §0.3 |
+
+> 💡 La colonna "Prima comparsa" indica dove il simbolo è introdotto per esteso con la sua motivazione — questa tabella serve solo a ritrovarlo rapidamente, non a sostituire quella spiegazione.
+
+---
+
+Con questi quattro blocchi — vettori e matrici, derivate e gradiente, probabilità ed entropia, e la notazione di riferimento — hai tutto lo strumentario per seguire ogni formula della guida, comprese le derivazioni più dense del capitolo 3.3. Da qui si parte con il primo pezzo vero e proprio di un LLM: come si trasforma il testo in numeri.
 
 ---

@@ -45,6 +45,22 @@ Questo si chiama **modello autoregressivo**: ogni token generato rientra nell'in
 
 ---
 
+### Una breve storia: perché proprio questa architettura
+
+Prima del Transformer (2017), tre approcci diversi hanno affrontato lo stesso problema — modellare una sequenza di testo — ciascuno risolvendo un limite del precedente e introducendone uno nuovo.
+
+**n-gram (anni '90–2000).** Si contano le frequenze di sequenze di `n` parole consecutive nel corpus, e si stima `P(parola successiva | ultime n-1 parole)` come frequenza relativa osservata. Semplice ed efficiente, ma con due limiti strutturali: il contesto è fissato a `n-1` parole (nessuna dipendenza più lontana, per quanto rilevante), e il numero di combinazioni possibili cresce esponenzialmente con `n` — con `n=5` su un vocabolario di 50.000 parole servirebbero fino a `50.000⁴` combinazioni di contesto per stimare ogni continuazione, molte più di quante ne comparirà mai in un corpus reale (**sparsità**: la stragrande maggioranza dei contesti possibili non è mai stata osservata).
+
+**RNN e LSTM (anni 2010).** Sostituiscono la tabella di frequenze con uno **stato nascosto** `h_t` aggiornato a ogni token, `h_t = f(h_{t-1}, x_t)`: il contesto non è più fissato a `n-1` token, perché in linea di principio `h_t` dipende da tutta la sequenza precedente. Il limite si sposta sul gradiente: come mostrato in §3.3.3, il gradiente rispetto a uno stato lontano nel tempo è una potenza della stessa matrice di pesi ricorrenti (`∂h_T/∂h_0 = J_{\text{ricorrente}}^{T}`), e per sequenze lunghe (`T` grande) questo prodotto svanisce o esplode — il modello "dimentica" le dipendenze a lungo raggio molto prima di quanto servirebbe.
+
+**Seq2seq con attention (2014–2015).** Bahdanau et al. aggiungono un meccanismo che permette al decoder, a ogni passo, di pesare direttamente **tutti** gli stati passati dell'encoder invece di doverli comprimere in un unico stato finale. È il primo uso di "attention" nel senso moderno, e il precursore diretto della self-attention (§2.6) — ma qui è un'aggiunta sopra una RNN che continua a esistere, non una sostituzione: il collo di bottiglia del gradiente ricorrente resta.
+
+**Transformer (2017).** Elimina del tutto la ricorrenza: ogni token accede direttamente a ogni altro token in un solo passo di attention, senza attraversare una catena di `T` stati intermedi. Il percorso più lungo fra due token qualunque della sequenza passa da `O(T)` (RNN, un passo alla volta) a `O(1)` (attention, un salto diretto) — la ragione strutturale, oltre alla parallelizzabilità del calcolo su GPU (l'intera sequenza si elabora in un colpo solo, non token per token in ordine), per cui il gradiente non si disperde più su sequenze lunghe (confronto quantitativo RNN-vs-Transformer in §3.3.3).
+
+> 💡 Ogni passaggio risolve esattamente un limite matematico del precedente: gli n-gram danno un modello statistico del linguaggio ma non generalizzano oltre il contesto fisso; le RNN tolgono il limite di contesto ma non risolvono il gradiente su sequenze lunghe; l'attention nei seq2seq dà accesso diretto al passato ma resta appesa a una RNN; il Transformer rimuove la RNN e resta con la sola attention.
+
+---
+
 ### Il modello che seguiremo per tutta la guida
 
 Da qui in avanti, ogni componente viene presentato in due tempi:
@@ -83,7 +99,33 @@ La composizione della miscela non è neutra — **determina le competenze del mo
 
 Una scoperta empirica importante (Hoffmann et al., 2022 — i cosiddetti "risultati Chinchilla"): per un dato budget di calcolo, esiste un rapporto ottimale fra **parametri del modello** e **token di addestramento**. La regola pratica emersa era circa **20 token per parametro**.
 
+Il risultato nasce dal fittare la loss attesa come funzione di entrambe le quantità:
+
+$$L(N, D) = E + \frac{A}{N^\alpha} + \frac{B}{D^\beta}$$
+
+dove `N` sono i parametri, `D` i token, ed `E` (pavimento irriducibile), `A`, `B`, `α`, `β` costanti stimate empiricamente. Dato un budget di calcolo fisso `C ≈ 6ND` (§3.2.3), esiste un punto che minimizza `L` bilanciando `N` e `D` — la derivazione completa, con i moltiplicatori di Lagrange, è in §3.2.7 (è la sede naturale: lì il conto dei FLOP è già stato introdotto).
+
 Un modello troppo grande addestrato su pochi dati spreca capacità; un modello piccolo con troppi dati satura. In pratica oggi si addestra ben oltre quel rapporto, perché conta anche il costo dell'inferenza — un modello più piccolo e ben addestrato è più economico da servire per anni.
+
+### Deduplicazione: trovare quasi-duplicati senza confrontare tutto con tutto
+
+Il testo duplicato (§2.2 sopra) va rimosso, ma confrontare ogni documento con ogni altro per trovare duplicati "quasi" identici (stesso articolo ripubblicato con una riga cambiata) costa `O(n²)` confronti — impraticabile su miliardi di documenti.
+
+**MinHash** aggira il problema: rappresenta ogni documento come un insieme di n-grammi (sequenze di `n` parole/caratteri), e riassume l'insieme in una "firma" di poche decine di numeri, costruita in modo che due documenti simili producano firme che **coincidono in molte posizioni** con probabilità pari esattamente alla loro similarità di Jaccard (la frazione di n-grammi condivisi sul totale):
+
+$$P(\text{minhash}(A) = \text{minhash}(B)) = J(A, B) = \frac{|A \cap B|}{|A \cup B|}$$
+
+Confrontare le firme (poche decine di numeri) invece dei documenti interi (migliaia di parole) è già un risparmio enorme, ma resta `O(n²)` firme da confrontare a coppie. La **Locality-Sensitive Hashing (LSH)** risolve anche questo: raggruppa le firme in "bucket" tramite hash, costruiti in modo che documenti simili finiscano nello stesso bucket con alta probabilità — si confrontano solo i documenti **all'interno dello stesso bucket**, non tutte le coppie possibili, portando il costo atteso a circa `O(n)`.
+
+### Data mixing: quanto pescare da ciascuna fonte
+
+Un corpus reale è una miscela di fonti (web, libri, codice, Wikipedia...) di dimensioni molto diverse — il web supera di ordini di grandezza le fonti curate come Wikipedia. Campionare ogni fonte in proporzione alla sua dimensione naturale sovra-rappresenterebbe il web generico e schiaccerebbe il contributo delle fonti piccole ma di alta qualità.
+
+Il **temperature sampling** ricalibra le proporzioni: se una fonte `i` ha `n_i` token disponibili, la si campiona con probabilità
+
+$$p_i \propto (n_i)^{1/T}$$
+
+Con `T=1` si campiona in proporzione esatta alla dimensione naturale. Con `T→∞`, l'esponente `1/T→0` e ogni fonte tende a pesare uguale indipendentemente dalla dimensione (le fonti piccole vengono sovracampionate, viste più volte rispetto alla loro quota naturale). `T` è quindi una manopola che scambia rappresentatività naturale con controllo esplicito su quanto le fonti piccole ma preziose (codice, libri) contano nella miscela finale.
 
 ---
 
@@ -120,6 +162,40 @@ L'algoritmo standard è **BPE** (*Byte Pair Encoding*): si parte dai singoli byt
 
 
 **Byte-level BPE** (usato da GPT-2 in poi) opera sui **byte UTF-8** anziché sui caratteri Unicode. Vantaggio decisivo: il vocabolario di base ha esattamente 256 simboli e **nessun testo è mai fuori vocabolario**. Non esiste il token `<UNK>`.
+
+### L'algoritmo di training per esteso
+
+L'esempio sopra mostra *un* merge. L'addestramento vero e proprio è un ciclo che si ripete fino a raggiungere la dimensione di vocabolario voluta `V`:
+
+```
+vocabolario ← tutti i byte/caratteri distinti del corpus
+parole ← ogni parola del corpus, scomposta in simboli del vocabolario
+
+finché |vocabolario| < V:
+    conta la frequenza di ogni coppia di simboli adiacenti,
+        su tutte le parole del corpus (pesata per quante volte
+        ciascuna parola compare)
+    coppia_migliore ← la coppia con la frequenza più alta
+    fondi coppia_migliore in un simbolo nuovo, ovunque compaia
+    aggiungi il simbolo nuovo al vocabolario
+    registra la regola di fusione (serve anche in inferenza,
+        nello stesso ordine, per tokenizzare testo mai visto)
+```
+
+Il punto essenziale: la frequenza si ricalcola **su tutto il corpus** a ogni passo (una fusione può creare nuove coppie adiacenti, o farne sparire altre), e le regole vengono applicate **nell'ordine in cui sono state apprese** — è esattamente questo ordine fisso a rendere il risultato deterministico e riproducibile, e la causa della non-composizionalità discussa più sotto.
+
+**▸ Traccia verificata.** Corpus giocattolo `low` (×5), `lower` (×2), `newest` (×6), `widest` (×3) (frequenza fra parentesi), partendo da singoli caratteri:
+
+| passo | coppia più frequente | conteggio | vocabolario dopo il merge |
+| --- | :---: | ---: | --- |
+| 1 | `e`+`s` | 9 | `new`**`es`**`t`, `wid`**`es`**`t` |
+| 2 | `es`+`t` | 9 | `new`**`est`**, `wid`**`est`** |
+| 3 | `est`+`</w>` | 9 | `newest`**`</w>`**, `widest`**`</w>`** (fine parola fusa nel token) |
+| 4 | `l`+`o` | 7 | **`lo`**`w`, **`lo`**`wer` |
+| 5 | `lo`+`w` | 7 | **`low`**, **`low`**`er` |
+| 6 | `n`+`e` | 6 | **`ne`**`west` |
+
+> 💡 Al passo 1, `e`+`s` vince con conteggio 9 (6 da "newest" + 3 da "widest") anche se `l`+`o` è già presente 7 volte ("low" ×5 + "lower" ×2): la fusione è sempre e solo quella globalmente più frequente in quel momento, mai una scelta "locale" per singola parola. Da qui l'algoritmo procede a fondere `est`+fine-parola, poi finalmente `l`+`o` e `lo`+`w`, in un ordine che nessuna intuizione "a parole intere" avrebbe previsto in partenza.
 
 ### Le tre famiglie di algoritmi
 
@@ -253,6 +329,41 @@ Vale 1 se i vettori puntano nella stessa direzione, 0 se sono ortogonali, −1 s
 
 > **Sovrapposizione.** In un modello reale con d=4096 le feature rappresentate sono molte di più delle dimensioni disponibili. Il modello le impacchetta in direzioni **quasi ortogonali** — possibile perché in alta dimensione ne esistono esponenzialmente tante (lemma di Johnson-Lindenstrauss). Conseguenza: i singoli neuroni sono *polisemantici*, rispondono a concetti scorrelati. Il §6.3 spiega come si districa questo con gli sparse autoencoder.
 
+### Perché si scala l'embedding per √d_model
+
+Un dettaglio che compare nel paper originale del Transformer e che spesso passa senza spiegazione: prima di sommare il positional encoding (§2.5), l'embedding viene moltiplicato per `√d_model`:
+
+$$\mathbf{e}_t \leftarrow E[x_t] \cdot \sqrt{d_{\text{model}}}$$
+
+La ragione è una questione di **scala**, non di significato. I pesi della matrice di embedding sono inizializzati con varianza che tipicamente scala come `1/d_model` per componente (un'inizializzazione piccola, comune a molti strati — §3.3.6): con `d_model` grande, ogni componente dell'embedding grezzo ha quindi una varianza minuscola. Il positional encoding sinusoidale (§2.5), invece, oscilla fra −1 e 1 indipendentemente da `d_model`, con una varianza per componente attorno a `0,5` — un ordine di grandezza fisso.
+
+**▸ Verifica numerica.** Con inizializzazione `Var(E) = 1/d_model` per componente:
+
+| `d_model` | Var(embedding grezzo) | Var(embedding × √d_model) | Var(positional encoding) |
+| --- | ---: | ---: | ---: |
+| 4 (giocattolo) | 0,251 | 1,002 | ≈ 0,5 |
+| 512 (Transformer originale) | 0,00196 | 1,003 | 0,464 |
+
+Senza il riscalamento, a `d_model=512` l'embedding avrebbe una varianza (`0,00196`) circa 237 volte più piccola di quella del positional encoding (`0,464`): sommandoli, il segnale di posizione **sovrasterebbe** quasi completamente l'informazione sul token, prima ancora che il modello inizi a elaborarla. Moltiplicando per `√d_model`, la varianza dell'embedding sale esattamente al livello dell'unità (`d_model · 1/d_model = 1`), riportandola allo stesso ordine di grandezza del positional encoding: i due contributi si sommano su un piano di parità, invece che uno schiacciare l'altro.
+
+### Tied vs untied embeddings: quanto si risparmia
+
+La matrice di embedding `E` (`[V, d]`, dal token all'ID all'embedding) e la matrice di proiezione finale prima della softmax (`[d, V]`, §2.10, dal vettore ai logit sul vocabolario) hanno **forma trasposta** l'una dell'altra. Il **weight tying** sfrutta questo: invece di allenare due matrici separate, se ne allena una sola e si usa la sua trasposta anche in uscita, `W_{\text{out}} = E^\top`.
+
+| | parametri |
+| --- | ---: |
+| Untied (due matrici separate) | `2 · V · d` |
+| Tied (una sola matrice, riusata) | `V · d` |
+| **Risparmio** | `V · d` |
+
+**▸ Esempio numerico.** Con `V=128.000`, `d=4096` (scala di un modello reale da alcuni miliardi di parametri):
+
+$$V \cdot d = 128.000 \times 4096 = 524.288.000 \approx 524 \text{ milioni di parametri risparmiati}$$
+
+Su un modello da 7 miliardi di parametri, sono circa il **7,5%** del totale — non marginale, ed è il motivo per cui il tying è la scelta di default in quasi tutti i modelli moderni.
+
+**Quando *non* conviene.** Il tying assume implicitamente che "capire un token in ingresso" e "decidere quale token produrre in uscita" siano compiti sufficientemente simili da condividere la stessa geometria. Questo può non valere quando ingresso e uscita hanno **vocabolari asimmetrici** — ad esempio un modello multilingue dove l'input può contenere testo in molte lingue ma l'output è vincolato a una sola: forzare la stessa matrice per compiti diversi può limitare la capacità del modello di specializzare separatamente le due rappresentazioni. In questi casi si preferisce untied, pagando il costo extra di parametri.
+
 ---
 
 ### ▸ Il nostro modello — embedding
@@ -357,6 +468,24 @@ $$\begin{pmatrix} x' \\ y' \end{pmatrix} = \begin{pmatrix} \cos\theta & -\sin\th
 **La proprietà che lo rende speciale.** Dopo la rotazione, il prodotto scalare fra una query in posizione `m` e una key in posizione `n` dipende **solo dalla differenza `m − n`**. Il modello codifica quindi la distanza *relativa*, il che generalizza molto meglio a sequenze più lunghe di quelle viste in addestramento.
 
 **Dettaglio che conta:** RoPE si applica a **Q e K, non a V**. Le rotazioni servono a far dipendere i *punteggi* dalla distanza; i Value trasportano contenuto, che non va ruotato.
+
+### Positional encoding relativo classico (T5-style)
+
+Prima di ALiBi (sotto), T5 (2020) aveva già introdotto l'idea di **non toccare gli embedding** e aggiungere invece un bias ai punteggi di attention in base alla distanza — ALiBi ne è l'evoluzione più semplice ed efficiente. Il bias di T5, però, non è una formula fissa come `-m·|i-j|`: è un **valore appreso**, uno scalare per ciascuna testa e per ciascun "bucket" di distanza:
+
+$$\text{score}_{ij} = \frac{q_i \cdot k_j}{\sqrt{d_k}} + b_{\,\text{bucket}(i-j)}$$
+
+**Perché bucket e non un bias per ogni distanza esatta.** Un bias diverso per ogni distanza possibile (1, 2, 3, ..., fino alla lunghezza massima di contesto) richiederebbe tanti parametri quante le distanze osservabili — e la maggior parte delle distanze grandi si vede raramente in training. La soluzione: raggruppare le distanze in un numero fisso di bucket, **esatti per le distanze piccole** (dove la differenza fra "1 token fa" e "2 token fa" conta molto) e **logaritmicamente più larghi per le distanze grandi** (dove la differenza fra "100 token fa" e "110 token fa" conta molto meno).
+
+**▸ Verifica numerica.** Con 32 bucket e distanza massima rappresentabile 128 (parametri tipici di T5, caso causale):
+
+| distanza (token indietro) | 0 | 1 | 2 | 4 | 8 | 16 | 32 | 64 | 127 |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| bucket assegnato | 0 | 1 | 2 | 4 | 8 | 16 | 21 | 26 | 31 |
+
+Le prime 16 distanze occupano ciascuna il proprio bucket (mappatura **esatta**, uno a uno); oltre quella soglia, i bucket rimanenti (16 in tutto, dal 16 al 31) si dividono **logaritmicamente** l'intervallo fino a 128 — motivo per cui la distanza 32 e la distanza 64, pur diverse per un fattore 2, cadono in bucket vicini (21 e 26) invece che lontanissimi. Ogni bucket ha un bias `b` appreso durante il training (condiviso da tutte le coppie di token a quella distanza, per quella testa), non calcolato da una formula fissa come in ALiBi.
+
+Il costo è minimo (`num_bucket × h` scalari appresi in tutto, indipendente dalla lunghezza di contesto), ma **non estrapola bene**: oltre `max_distance`, tutte le distanze finiscono schiacciate nell'ultimo bucket, che non ha mai visto training a quelle distanze — lo stesso problema di estrapolazione di RoPE, e la ragione per cui ALiBi (formula fissa, mai bisognosa di apprendere nulla) lo ha in gran parte soppiantato nei modelli più recenti.
 
 ### ALiBi: un'alternativa a RoPE
 
@@ -558,6 +687,49 @@ Trasforma i punteggi in una distribuzione di probabilità. Tre proprietà che se
 Media pesata dei Value usando quei pesi. Il risultato è il nuovo vettore del token, arricchito con l'informazione dei token rilevanti.
 
 > **In sintesi:** ogni token chiede "cosa mi serve sapere?", confronta la domanda con quello che ogni altro token offre, e mescola le informazioni in proporzione alla rilevanza.
+
+### La complessità `O(T²·d)`, derivata passo per passo
+
+Il costo "quadratico" dell'attention viene citato più volte nella guida (qui, in §3.1, in §3.2); vale la pena vedere da dove viene esattamente, contando i FLOP di ciascun pezzo della formula (stessa convenzione di §3.2.3: un prodotto-e-somma conta come 2 FLOP):
+
+| passo | forma del risultato | FLOP (per testa, `d_k = d/h`) |
+| --- | --- | --- |
+| `QKᵀ` | matrice `T × T` di punteggi | `2 · T² · d_k` |
+| `softmax(...)` | stessa matrice `T × T`, normalizzata riga per riga | `O(T²)` (costante piccola: esponenziale + somma + divisione) |
+| `... · V` | di nuovo `T × T` per `T × d_k` | `2 · T² · d_k` |
+
+Sommando su tutte le `h` teste (`h · d_k = d`), il totale è dominato dai due prodotti matriciali:
+
+$$\text{FLOP}_{\text{attention}} \approx \underbrace{2T^2 d}_{QK^\top} + \underbrace{2T^2 d}_{\cdot\,V} = 4T^2 d$$
+
+Il termine softmax resta `O(T²)` puro (nessun fattore `d`), quindi diventa trascurabile rispetto ai due prodotti matriciali non appena `d` è anche solo moderatamente grande — ma è comunque il termine che rende l'intero conto quadratico in `T`: raddoppiare la lunghezza della sequenza quadruplica il lavoro, indipendentemente da quanto sia grande `d`.
+
+**▸ Verifica numerica sul nostro modello.** Con `T=5`, `d=4`:
+
+| | `QKᵀ` | softmax | `·V` | totale |
+| --- | ---: | ---: | ---: | ---: |
+| `T=5` | 200 | 125 | 200 | **525** |
+| `T=20` (4×) | 3.200 | 2.000 | 3.200 | **8.400** |
+
+Il rapporto fra i due totali è **16**, esattamente `4²`: raddoppiare due volte la sequenza (fattore 4) quadruplica il quadrato (fattore 16) — la firma della complessità `O(T²)`.
+
+### Sliding window attention: finestra fissa invece di contesto completo
+
+Un modo diretto per rompere la quadraticità: invece di far guardare ogni token a **tutti** i token precedenti, lo si limita a guardare solo gli ultimi `w` (una finestra fissa, stile Mistral). La maschera causale (già vista sopra) si restringe da "tutto ciò che precede" a "solo gli ultimi `w` token":
+
+$$\text{score}_{ij} = \begin{cases} q_i \cdot k_j / \sqrt{d_k} & \text{se } 0 \le i-j < w \\ -\infty & \text{altrimenti} \end{cases}$$
+
+Il costo scende da `O(T² d)` a `O(T \cdot w \cdot d)`: per ogni token, il lavoro è proporzionale alla finestra `w` (costante) invece che a tutta la sequenza vista finora.
+
+**▸ Esempio numerico.** Con `T=32.768` (contesto lungo), `w=4.096`, `d=4.096`:
+
+| | FLOP (`QKᵀ`+`·V`) |
+| --- | ---: |
+| attention completa (`4T²d`) | `1,759 × 10¹³` |
+| sliding window (`4Twd`) | `2,199 × 10¹²` |
+| **risparmio** | **8×** (esattamente `T/w`) |
+
+Il prezzo: un token non può più fare attention diretta a qualcosa oltre `w` posizioni indietro **in un solo strato** — ma impilando `L` strati, l'informazione può comunque propagarsi su una finestra effettiva di circa `L·w` token (ogni strato "passa il testimone" un po' più lontano), un compromesso spesso accettabile quando `w` è già nell'ordine delle migliaia.
 
 ### Multi-head attention
 

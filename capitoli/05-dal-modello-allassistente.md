@@ -23,6 +23,22 @@ Si continua l'addestramento (stessa loss di cross-entropy) su un dataset molto p
 
 Il modello impara il *formato* del dialogo: che dopo una domanda viene una risposta, che le risposte hanno una struttura, che il ruolo è quello di assistente.
 
+#### Come si costruisce il dataset SFT
+
+Un dataset SFT di qualità richiede due proprietà in tensione: **diversità** (coprire il ventaglio di compiti che gli utenti chiederanno davvero — domande fattuali, scrittura creativa, codice, ragionamento, conversazione) e **qualità** (ogni risposta dev'essere effettivamente buona: corretta, ben strutturata, nel tono giusto), su un volume che l'annotazione puramente umana rende costoso raggiungere.
+
+**Self-instruct** è la tecnica standard per scalare la diversità senza scalare proporzionalmente il costo umano:
+
+1. Si parte da un piccolo insieme "seme" di esempi istruzione→risposta scritti da persone (poche centinaia).
+2. Si usa un LLM già capace per **generare nuove istruzioni**, nello stile e nella varietà di quelle nel seme, ma diverse da esse.
+3. Lo stesso LLM (o un modello più forte) **genera le risposte** alle nuove istruzioni.
+4. Si **filtrano** le coppie generate: si scartano quelle troppo simili a istruzioni già presenti (per garantire diversità reale, non ripetizioni riformulate — tipicamente misurata con la similarità testuale ROUGE-L fra la nuova istruzione e ogni istruzione già nel pool, scartando sopra una soglia), e quelle di qualità insufficiente (risposte troppo corte, che rifiutano senza motivo, o palesemente sbagliate).
+5. Le coppie superstiti si aggiungono al pool, e il ciclo si ripete: il pool cresce, e ogni round successivo genera istruzioni ancora più varie perché ha più esempi da cui prendere spunto.
+
+**▸ Ordine di grandezza reale.** Il paper originale di Self-Instruct (Wang et al., 2022) parte da **175 task scritti a mano** e, dopo la generazione e il filtro per similarità, arriva a circa **52.000 coppie istruzione-risposta** — un fattore di amplificazione di circa 300× rispetto al seme umano iniziale, a una frazione del costo che l'annotazione manuale dello stesso volume avrebbe richiesto.
+
+Il rischio di questo approccio è che la qualità sia vincolata a quella del modello generatore: errori e bias del modello che genera i dati si propagano nel dataset e quindi nel modello addestrato su di essi — motivo per cui, in pratica, un filtro di qualità (umano o automatico) resta necessario anche quando la generazione è automatizzata.
+
 ### Fase 2 — Allineamento alle preferenze
 
 L'SFT insegna a rispondere; questa fase insegna a rispondere *bene*.
@@ -85,7 +101,25 @@ $$\mathcal{L}_{DPO} = -\mathbb{E}\left[\log \sigma\left(\beta \log\frac{\pi_\the
 
 **Il trade-off:** DPO impara solo dalle coppie nel dataset (*off-policy*), mentre PPO esplora generando attivamente. Su dataset di preferenze ampi la differenza è piccola; in regimi dove l'esplorazione conta, PPO mantiene un vantaggio.
 
-**Varianti:** *IPO* (corregge l'overfitting di DPO sulle preferenze deterministiche), *KTO* (funziona con giudizi binari buono/cattivo invece che coppie), *ORPO* (fonde SFT e allineamento in un unico passaggio).
+#### Le varianti di DPO: cosa correggono, con le formule
+
+**IPO — corregge l'overfitting sulle preferenze deterministiche.** La loss di DPO è un log-sigmoide: se le preferenze nel dataset sono nette (mai ambigue, mai contraddittorie), il gradiente continua a spingere la differenza dei log-rapporti verso `+∞` senza mai saturare del tutto, perché il minimo della log-sigmoide si raggiunge solo al limite — il modello tende a diventare sempre più estremo, sovra-adattandosi al dataset invece di generalizzare. **IPO** (*Identity Preference Optimization*) sostituisce il log-sigmoide con una **loss quadratica** che regredisce verso un bersaglio finito:
+
+$$\mathcal{L}_{IPO} = \mathbb{E}\left[\left(\underbrace{\beta\log\frac{\pi_\theta(y_w|x)}{\pi_{\text{ref}}(y_w|x)} - \beta\log\frac{\pi_\theta(y_l|x)}{\pi_{\text{ref}}(y_l|x)}}_{\text{stessa quantità di DPO}} - \frac{1}{2}\right)^2\right]$$
+
+Con un bersaglio numerico fisso (`1/2`, invece di "il più grande possibile"), il gradiente si annulla quando la differenza lo raggiunge, **anche se le preferenze nel dataset sono perfettamente coerenti** — niente più spinta a estremizzare la policy oltre quel punto.
+
+**KTO — non richiede coppie.** Sia DPO sia IPO hanno bisogno di **coppie** `(y_w, y_l)` per lo stesso prompt: qualcuno deve aver confrontato due risposte. Ma gran parte del feedback reale è **un giudizio isolato** su una singola risposta (👍/👎, "buona"/"cattiva"), molto più economico da raccogliere. **KTO** (*Kahneman-Tversky Optimization*, ispirata alla teoria del prospetto) allena su singoli esempi etichettati, con una funzione di valore diversa a seconda che la risposta sia desiderabile o meno:
+
+$$\mathcal{L}_{KTO} = \mathbb{E}\left[ w(y) \cdot \Big(1 - v(x,y)\Big)\right], \qquad v(x,y) = \begin{cases} \sigma\big(\beta\, r_\theta(x,y) - z_0\big) & \text{se } y \text{ è desiderabile} \\ \sigma\big(z_0 - \beta\, r_\theta(x,y)\big) & \text{se } y \text{ è indesiderabile} \end{cases}$$
+
+dove `r_θ(x,y) = log(π_θ(y|x)/π_ref(y|x))` (lo stesso log-rapporto di DPO, ma calcolato su un singolo esempio, non su una coppia), `z_0` è un punto di riferimento stimato dal batch, e `w(y)` pesa diversamente guadagni e perdite (l'idea centrale della teoria del prospetto: una perdita pesa psicologicamente più di un guadagno equivalente). Il vantaggio pratico: si allena su qualunque log di feedback binario già esistente, senza dover mai costruire coppie.
+
+**ORPO — fonde SFT e allineamento in un solo passaggio.** DPO e KTO presuppongono un modello **già passato per SFT**, e richiedono di tenere in memoria anche il modello di riferimento `π_ref` per calcolare il rapporto. **ORPO** (*Odds Ratio Preference Optimization*) elimina entrambe le cose: aggiunge alla normale loss di cross-entropy dell'SFT (§4.1 sopra) un termine basato sull'**odds ratio** fra risposta preferita e rifiutata, calcolato con il modello stesso in allenamento (nessun secondo modello):
+
+$$\mathcal{L}_{ORPO} = \mathcal{L}_{SFT}(y_w) + \lambda \cdot \Big(-\log \sigma\big(\log \text{odds}_\theta(y_w|x) - \log \text{odds}_\theta(y_l|x)\big)\Big), \qquad \text{odds}_\theta(y|x) = \frac{P_\theta(y|x)}{1-P_\theta(y|x)}$$
+
+Il primo termine allena a produrre `y_w` (SFT ordinario); il secondo penalizza direttamente `y_l` rispetto a `y_w` in termini di odds ratio. Un solo modello in memoria, un solo passaggio di training, invece di SFT seguito da un allineamento separato con un secondo modello di riferimento.
 
 #### RLAIF e Constitutional AI
 

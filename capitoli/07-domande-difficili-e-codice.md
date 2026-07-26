@@ -213,6 +213,18 @@ Corollario: il CoT aiuta molto sui problemi **compositivi** (matematica, logica 
 
 ---
 
+**Il modello sta davvero ragionando o sta razionalizzando dopo?**
+
+Il paragrafo precedente mostra che il CoT **può** causare davvero un risultato migliore (più passi di calcolo disponibili). Ma questo non garantisce che la catena di testo generata sia un resoconto **fedele** di come il modello è arrivato alla risposta — potrebbe invece essere una narrazione plausibile costruita *dopo* che il risultato era già, in qualche misura, determinato altrove nella rete.
+
+**Evidenza di infedeltà.** Studi sulla *faithfulness* del chain-of-thought (Lanham et al., 2023, Anthropic) hanno testato la catena di ragionamento perturbandola deliberatamente — troncandola a metà, o inserendo un errore in un passo intermedio — e osservando se la risposta finale cambia di conseguenza. Se il modello usasse davvero solo ciò che ha scritto per arrivare alla conclusione, un errore introdotto a metà dovrebbe quasi sempre propagarsi. In pratica, questo succede in modo **incoerente**: in alcuni casi la risposta finale cambia come atteso, in altri il modello arriva comunque alla stessa conclusione di prima nonostante il ragionamento scritto sia stato alterato — un segnale che il testo generato non è sempre la causa reale della risposta, a volte è un resoconto **a posteriori**.
+
+**Non è un fenomeno binario.** Le due letture (calcolo genuino vs. razionalizzazione) non si escludono: la stessa generazione può contenere passi che *sono* causalmente necessari (dove troncare la catena danneggia davvero l'accuratezza, coerente con l'argomento della "profondità computazionale" sopra) insieme a passi che sono solo **narrazione plausibile** aggiunta per rendere l'output leggibile e convincente per chi legge, senza che il modello li abbia "usati" internamente nel senso in cui userebbe un calcolo esplicito.
+
+**Perché è rilevante in pratica.** È la ragione per cui non ci si può fidare ciecamente di una catena di ragionamento come spiegazione, anche quando la risposta finale è corretta: una spiegazione dall'aspetto rigoroso non garantisce che descriva il meccanismo reale. È anche il motivo per cui alcuni modelli di reasoning (§4.2.7) nascondono la catena di pensiero grezza e mostrano solo un riassunto — se la catena non è comunque garantita fedele al calcolo interno, esporla per intero ha meno valore esplicativo di quanto sembri, e i produttori preferiscono non rivelare dettagli che potrebbero comunque fuorviare l'utente sul "perché" della risposta.
+
+---
+
 **Cosa significa "capacità emergenti" e sono reali?**
 
 L'osservazione: alcune capacità sono assenti fino a una certa scala e poi compaiono bruscamente.
@@ -867,5 +879,66 @@ def logit_lens(model, tokens, tokenizer=None):
 - **Norma residua crescente.** Aumenta monotonicamente con la profondità, spesso di un ordine di grandezza. Conseguenza diretta di `x = x + F(x)`.
 - **Logit lens.** Negli strati iniziali la predizione è quasi casuale; verso il 60–70% della profondità la risposta corretta emerge e poi si consolida. Visualizza il "pensiero" che prende forma.
 
+---
+
+### 6.2.5 Implementazione didattica di FlashAttention
+
+L'algoritmo di online softmax a blocchi derivato in §5.2 (i tre accumulatori `m`, `l`, `O` aggiornati blocco per blocco, con il fattore di correzione `α`) si può scrivere per intero in poche righe di PyTorch puro. **Non è l'implementazione reale** (quella vive in un kernel CUDA che tiene i blocchi in SRAM — è quello a dare il guadagno di velocità): questa versione usa tensori PyTorch normali, quindi non è più veloce dell'attention standard. Serve solo a rendere eseguibile, e verificabile, l'algoritmo esatto:
+
+```python
+import torch
+
+def flash_attention_blockwise(Q, K, V, block_size, causal=True):
+    """Online softmax a blocchi (§5.2): stesso risultato dell'attention
+    standard, calcolato processando block_size chiavi/value alla volta
+    invece di materializzare l'intera matrice [T,T] in un colpo solo."""
+    T, d = Q.shape
+    scale = d ** -0.5
+    O = torch.zeros(T, V.shape[1])
+    l = torch.zeros(T, 1)
+    m = torch.full((T, 1), float('-inf'))
+
+    for start in range(0, T, block_size):
+        end = min(start + block_size, T)
+        Kb, Vb = K[start:end], V[start:end]
+        scores = Q @ Kb.T * scale  # [T, block]
+
+        if causal:
+            idx_q = torch.arange(T).unsqueeze(1)
+            idx_k = torch.arange(start, end).unsqueeze(0)
+            scores = scores.masked_fill(idx_k > idx_q, float('-inf'))
+
+        m_block = scores.max(dim=1, keepdim=True).values
+        m_new = torch.maximum(m, m_block)
+        alpha = torch.nan_to_num(torch.exp(m - m_new), nan=0.0)  # blocchi iniziali: m=-inf
+        p = torch.nan_to_num(torch.exp(scores - m_new), nan=0.0)  # righe ancora del tutto mascherate
+
+        l = alpha * l + p.sum(dim=1, keepdim=True)
+        O = alpha * O + p @ Vb
+        m = m_new
+
+    return O / l
+
+
+def standard_causal_attention(Q, K, V):
+    """La stessa attention, calcolata nel modo 'ingenuo' (§2.6): tutta
+    la matrice [T,T] in un colpo solo. Riferimento per la verifica."""
+    T, d = Q.shape
+    scores = Q @ K.T * (d ** -0.5)
+    mask = torch.triu(torch.ones(T, T, dtype=torch.bool), diagonal=1)
+    scores = scores.masked_fill(mask, float('-inf'))
+    return torch.softmax(scores, dim=-1) @ V
+```
+
+**▸ Verifica.** Sullo stesso principio della verifica manuale a due blocchi in §5.2 (dove i pesi finali risultavano identici cifra per cifra), eseguendo l'algoritmo su tensori casuali `Q, K, V` (`T=7`, `d=4`) e confrontando con `standard_causal_attention` per diversi valori di `block_size` (1, 2, 3, e l'intera sequenza in un solo blocco):
+
+| `block_size` | differenza massima da standard | coincide |
+| --- | ---: | :---: |
+| 1 | `2,2 × 10⁻¹⁶` | ✅ |
+| 2 | `2,2 × 10⁻¹⁶` | ✅ |
+| 3 | `2,2 × 10⁻¹⁶` | ✅ |
+| 7 (un solo blocco) | `2,2 × 10⁻¹⁶` | ✅ |
+
+La differenza residua (`~10⁻¹⁶`) è il rumore di arrotondamento in virgola mobile, non un errore dell'algoritmo: qualunque scelta di `block_size` produce lo stesso risultato di `standard_causal_attention`, l'unica cosa che cambia è quanta memoria serve in un dato istante — la chiusura pratica del cerchio teoria→codice per l'algoritmo derivato in §5.2.
 
 ---

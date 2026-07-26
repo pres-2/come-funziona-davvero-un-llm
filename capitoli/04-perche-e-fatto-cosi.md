@@ -140,6 +140,29 @@ La direzione più promettente al momento: **alternare** strati di attention e st
 
 Riscrive `softmax(QKᵀ)V` sfruttando l'associatività: calcolando prima `KᵀV` si ottiene `O(T)` invece di `O(T²)`. Richiede però di sostituire la softmax con un'approssimazione kernel, e finora la qualità non ha eguagliato l'attention standard.
 
+#### RWKV e RetNet: ricorrenza lineare come alternativa diretta all'attention
+
+Due architetture recenti condividono con Mamba l'idea di fondo (una ricorrenza **lineare**, calcolabile sia in parallelo durante il training sia strato-per-token in inferenza), ma la applicano direttamente al meccanismo di attention invece che a un sistema dinamico a stato.
+
+**RetNet** (*Retention Network*, 2023) sostituisce l'attention con una **retention**: una somma pesata di Value passati, come l'attention, ma senza softmax — pesata invece da un fattore di decadimento esponenziale fisso `γ < 1` per passo di distanza. La stessa quantità si può calcolare in **tre forme equivalenti**, e questa è la sua idea centrale:
+
+$$S_t = \gamma\, S_{t-1} + K_t^\top V_t \qquad \text{(forma ricorrente, } O(1)\text{ per token in inferenza)}$$
+
+- **Forma parallela** (training): equivalente a un'attention standard in cui la maschera causale non è più binaria (0/`-∞`) ma un fattore di decadimento `γ^{i-j}` — stessa forma matriciale `T×T`, stesso costo `O(T²)` in training, nessuna softmax.
+- **Forma ricorrente** (inferenza): esattamente la ricorrenza sopra, uno stato `S_t` di dimensione fissa aggiornato un token alla volta, `O(1)` per token — come Mamba.
+- **Forma "a blocchi"** (*chunkwise*): un compromesso per sequenze molto lunghe, ricorrente fra blocchi ma parallela dentro ciascun blocco.
+
+Poter scegliere la forma di calcolo più conveniente per ogni fase (parallela in training, dove il calcolo su GPU è economico; ricorrente in inferenza, dove conta la memoria) è il contributo pratico principale di RetNet.
+
+**RWKV** (*Receptance Weighted Key Value*) persegue lo stesso obiettivo — prestazioni da Transformer, costo da RNN — con una ricorrenza analoga ma con decadimento **appreso per canale** (ogni dimensione del vettore ha il proprio tasso di decadimento, invece di un unico `γ` globale) e un meccanismo di *gating* aggiuntivo (la "receptance") che modula quanto il nuovo contributo entra nello stato. Come RetNet, è parallelizzabile in training e `O(1)` per token in inferenza; a differenza di RetNet, il decadimento non è un singolo scalare fisso ma un vettore appreso, dando al modello più libertà su *quali* canali dimenticare rapidamente e quali mantenere a lungo.
+
+| | Transformer | Mamba (SSM) | RetNet / RWKV |
+| --- | --- | --- | --- |
+| Meccanismo base | attention softmax | stato dinamico lineare | attention linearizzata, senza softmax |
+| Costo training | `O(T²)` | `O(T log T)` | `O(T²)` (forma parallela) o migliore (a blocchi) |
+| Costo per token in inferenza | `O(T)` | `O(1)` | `O(1)` |
+| Decadimento della memoria | nessuno esplicito (softmax pesa tutto) | appreso, per canale | fisso globale (RetNet) o appreso per canale (RWKV) |
+
 > **Nota di prospettiva:** il Transformer resiste dal 2017 non perché sia ottimale in astratto, ma perché è **eccezionalmente adatto all'hardware**: quasi tutto si riduce a grandi moltiplicazioni matriciali, esattamente ciò che le GPU fanno meglio. Un'architettura migliore sulla carta ma peggiore da mappare su hardware parallelo perde nella pratica.
 
 ---
@@ -351,8 +374,55 @@ Esempio 7B, GQA g=8, d_k=128, T=32.000, bf16:
 
 Senza GQA (g=32) la KV cache sarebbe 16,8 GB — quattro volte tanto. È il guadagno concreto di quella scelta architetturale.
 
-
 ---
+
+### 3.2.7 La frontiera compute-optimal: derivazione con moltiplicatori di Lagrange
+
+Il §2.2 ha introdotto la legge di scala Chinchilla come risultato empirico ("~20 token per parametro"), rimandando qui la derivazione. Il punto di partenza è la loss parametrica che Hoffmann et al. (2022) hanno fittato su centinaia di run di addestramento:
+
+$$L(N, D) = E + \frac{A}{N^\alpha} + \frac{B}{D^\beta}$$
+
+con `N` parametri del modello, `D` token di addestramento, ed `E`, `A`, `B`, `α`, `β` costanti fittate ai dati (valori pubblicati: `E=1,69`, `A=406,4`, `B=410,7`, `α=0,34`, `β=0,28`). In parole: la loss ha un pavimento irriducibile `E` (l'entropia intrinseca del testo naturale, §0.3), più due termini che calano rispettivamente all'aumentare dei parametri e dei dati — ma calano sempre più lentamente, mai a zero.
+
+**Il problema.** Il calcolo di addestramento è (quasi) fisso: `C ≈ 6ND` (§3.2.3). Dato un budget `C`, come si dividono le risorse fra `N` e `D` per minimizzare la loss? Aumentare solo `N` a `D` fisso migliora il primo termine ma lascia D lo stesso (e viceversa) — serve il punto che bilancia i due margini di guadagno, sotto il vincolo che il loro prodotto (a meno del fattore 6) resti pari a `C`.
+
+**Il Lagrangiano.** Minimizzare `L(N,D)` sotto il vincolo `6ND - C = 0` significa cercare i punti stazionari di:
+
+$$\mathcal{L}(N, D, \lambda) = E + \frac{A}{N^\alpha} + \frac{B}{D^\beta} + \lambda(6ND - C)$$
+
+Le condizioni di stazionarietà (derivata nulla rispetto a ciascuna variabile):
+
+$$\frac{\partial \mathcal{L}}{\partial N} = -\alpha A N^{-\alpha-1} + 6\lambda D = 0 \quad\Rightarrow\quad \lambda = \frac{\alpha A N^{-\alpha-1}}{6D}$$
+
+$$\frac{\partial \mathcal{L}}{\partial D} = -\beta B D^{-\beta-1} + 6\lambda N = 0 \quad\Rightarrow\quad \lambda = \frac{\beta B D^{-\beta-1}}{6N}$$
+
+Le due espressioni per `λ` (lo stesso moltiplicatore, perché è lo stesso vincolo) devono coincidere:
+
+$$\frac{\alpha A N^{-\alpha-1}}{D} = \frac{\beta B D^{-\beta-1}}{N} \quad\Rightarrow\quad \alpha A\, N^{-\alpha} = \beta B\, D^{-\beta}$$
+
+Questa è la condizione di ottimo: **al margine, un parametro in più e un token in più devono ridurre la loss della stessa quantità** (a meno del fattore di scala imposto dal vincolo) — se non fosse così, converrebbe spostare risorse dall'uno all'altro. Sostituendo il vincolo `D = C/(6N)` in questa condizione e risolvendo per `N`:
+
+$$\alpha A\, N^{-\alpha} = \beta B \left(\frac{6N}{C}\right)^{\beta} \quad\Longrightarrow\quad N^{*}(C) = \left[\frac{\alpha A}{\beta B \cdot 6^{\beta}}\right]^{\frac{1}{\alpha+\beta}} \cdot C^{\,\frac{\beta}{\alpha+\beta}}, \qquad D^{*}(C) = \frac{C}{6N^{*}(C)}$$
+
+**▸ Verifica numerica.** Con i valori pubblicati (`α=0,34`, `β=0,28`), gli esponenti diventano `β/(α+β) ≈ 0,452` su `N` e `α/(α+β) ≈ 0,548` su `D` — **entrambi vicini a 1/2**: la ricetta "cresci parametri e dati alla stessa velocità, circa come √C" è quello che la formula prescrive quando `α≈β`. Al budget di calcolo del modello Chinchilla reale (`C = 5,76 × 10^23` FLOP):
+
+| | valore |
+| --- | ---: |
+| `N*(C)` | 32,19 miliardi di parametri |
+| `D*(C)` | 2,982 · 10¹² token |
+| `L(N*, D*)` | 1,9308 |
+
+Perturbando `N` attorno a `N*` mantenendo `C` fisso (quindi `D = C/(6N)` cambia di conseguenza), la loss cresce in **entrambe** le direzioni — conferma diretta che `N*` è un minimo, non un punto qualunque:
+
+| `N` (multiplo di N*) | `N` | `D` conseguente | `L(N,D)` |
+| --- | ---: | ---: | ---: |
+| 0,5× | 16,09 miliardi | 5,965 · 10¹² | 1,93635 |
+| 0,9× | 28,97 miliardi | 3,314 · 10¹² | 1,93088 |
+| **1,0× (N\*)** | **32,19 miliardi** | **2,982 · 10¹²** | **1,93075** |
+| 1,1× | 35,41 miliardi | 2,711 · 10¹² | 1,93085 |
+| 2,0× | 64,38 miliardi | 1,491 · 10¹² | 1,93620 |
+
+> 💡 Nota di onestà scientifica: con questi coefficienti pubblicati, il rapporto predetto `D*/N* ≈ 93` non coincide con il rapporto ~20 riportato per il modello Chinchilla reale (70 miliardi di parametri, 1,4 · 10¹² token). Non è un errore di calcolo — è un problema noto della stima: il paper originale ricava gli stessi coefficienti con **tre metodi diversi**, e un tentativo di replica indipendente (Epoch AI, 2024) ha trovato che proprio questa "Approach 3" (il fit parametrico usato qui) è **inconsistente** con gli altri due metodi e con intervalli di confidenza implausibilmente stretti. La derivazione matematica — il metodo dei moltiplicatori di Lagrange applicato al vincolo di calcolo fisso — resta corretta ed è la stessa a prescindere dai coefficienti; sono i valori numerici di `A,B,α,β` di questo specifico fit a essere dibattuti in letteratura.
 
 ---
 
@@ -541,6 +611,50 @@ $$\eta_t = \begin{cases}
 **Perché il warmup.** All'inizio `v̂` è stimata su pochissimi campioni ed è inaffidabile; passi grandi con statistiche rumorose distruggono l'inizializzazione. Tipicamente 0,1–2% dei passi totali.
 
 **Perché il coseno.** Passi grandi all'inizio per esplorare, piccoli alla fine per rifinire. Il decadimento finale a ~10% del massimo è empiricamente migliore che scendere a zero.
+
+#### Perché non un metodo del second'ordine (Newton)
+
+Un metodo del second'ordine userebbe non solo il gradiente ma anche la **Hessiana** `H` (la matrice di tutte le derivate seconde, generalizzazione della Jacobiana di §0.2 — già usata in §7.5.3) per fare un passo ottimale in un colpo solo:
+
+$$\theta_{t+1} = \theta_t - H^{-1} \nabla L(\theta_t)$$
+
+Vicino a un minimo, il metodo di Newton converge molto più velocemente di un metodo del prim'ordine (quadraticamente invece che linearmente): tiene conto non solo della *direzione* in cui la loss scende, ma di *quanto si curva* lungo ciascuna direzione, correggendo esattamente per l'ill-conditioning che il paragrafo successivo descrive per Adam solo in modo approssimato.
+
+Il problema è puramente di scala. Per `N` parametri, `H` è una matrice `N × N`:
+
+**▸ Verifica numerica.** Un modello da 7 miliardi di parametri (`N = 7·10⁹`):
+
+| quantità | valore |
+| --- | ---: |
+| elementi di `H` (`N²`) | `4,9 × 10¹⁹` |
+| memoria per `H` in fp32 (4 byte/elemento) | `1,96 × 10²⁰` byte ≈ **0,2 zettabyte** |
+| memoria per lo stato AdamW completo (§3.2.6, 16 byte/parametro) | `1,12 × 10¹¹` byte ≈ **112 GB** |
+| rapporto | **~1,75 miliardi di volte più memoria** |
+
+Anche ignorando il costo di *invertire* `H` (`O(N³)`, ancora più proibitivo), il solo **salvare** la Hessiana di un modello da pochi miliardi di parametri richiederebbe più memoria di quanta ne esista installata su tutti i data center del mondo messi insieme. È per questo che l'intera ottimizzazione dei LLM è **first-order** (usa solo il gradiente, mai la matrice di derivate seconde): non è una scelta di qualità, è l'unica opzione computazionalmente possibile alla scala in cui si opera.
+
+#### SGD vs Adam, il perché formale
+
+Se il second'ordine è fuori portata, perché non il primo metodo del prim'ordine più semplice, la discesa del gradiente classica (SGD)? La risposta sta in come SGD tratta **tutte le direzioni allo stesso modo**, mentre la superficie di loss di un Transformer ha curvatura molto diversa lungo direzioni diverse (lo stesso fenomeno degli autovalori della Jacobiana visto in §3.3.3, qui applicato alla Hessiana della loss anziché allo Jacobiano dello strato).
+
+**Il modello giocattolo del problema.** Vicino a un minimo, si approssima la loss con una forma quadratica con curvature (autovalori di `H`) molto diverse lungo due direzioni, `λ_1=100` (direzione "ripida") e `λ_2=1` (direzione "piatta"):
+
+$$L(\theta) = \tfrac{1}{2}\big(\lambda_1 \theta_1^2 + \lambda_2 \theta_2^2\big), \qquad \nabla L = (\lambda_1 \theta_1,\ \lambda_2 \theta_2)$$
+
+SGD con learning rate fisso `η` diverge sulla direzione ripida se `η > 2/λ_1` — il learning rate **massimo utilizzabile è dettato dalla direzione più curva**, anche se quella non è affatto il problema: è la direzione piatta a richiedere più passi per essere percorsa, e non c'è modo di velocizzarla senza violare il vincolo di stabilità sull'altra.
+
+**▸ Verifica numerica.** Partendo da `θ=(1,1)`, SGD con `η=1,9/λ_1` (appena sotto il limite di stabilità) contro Adam (iperparametri standard, §3.3.4):
+
+| passo | `θ_1` (ripida) — SGD | `θ_2` (piatta) — SGD | `θ_1` — Adam | `θ_2` — Adam |
+| --- | ---: | ---: | ---: | ---: |
+| 0 | 1,000 | 1,000 | 1,000 | 1,000 |
+| 10 | 0,349 | 0,825 | 0,180 | 0,180 |
+| 50 | 0,0052 | 0,383 | −0,055 | −0,055 |
+| 200 | ~0 | 0,0216 | 0,000018 | 0,000018 |
+
+Con SGD, la direzione ripida (`θ_1`) converge quasi subito, ma la direzione piatta (`θ_2`) è ancora a `0,0216` dopo 200 passi — bloccata dallo stesso learning rate che deve restare piccolo per non far divergere l'altra direzione. Con Adam, **le due colonne sono identiche a ogni passo**: dividendo il gradiente di ciascun parametro per la radice della sua varianza recente (`\hat m_t / \sqrt{\hat v_t}`, §3.3.4), Adam riscala automaticamente il passo per-parametro in modo (approssimativamente) inversamente proporzionale alla curvatura locale — normalizzando l'avanzamento indipendentemente da quanto ripida o piatta sia la direzione, invece di essere vincolato dalla peggiore delle due.
+
+Questo è, in sostanza, un **precondizionamento diagonale**: un'approssimazione economica (solo statistiche per-parametro, `O(N)` invece di `O(N²)`) di ciò che il termine `H⁻¹` di Newton farebbe esattamente. Adam non conosce la vera curvatura della loss — la stima grezzamente dalla grandezza recente dei gradienti — ma anche questa approssimazione economica basta a evitare il collo di bottiglia strutturale di SGD sulle direzioni piatte, che sui Transformer (con la loro superficie fortemente anisotropa, §3.3.3) sono la norma piuttosto che l'eccezione.
 
 ---
 

@@ -108,7 +108,7 @@ Due strati lineari collassano in un unico strato equivalente `W' = W_2 W_1`: una
 
 | Funzione | Formula | Range | Nota |
 | --- | --- | --- | --- |
-| Sigmoide | `σ(z) = 1/(1+e^-z)` | (0, 1) | storica, usata per probabilità/gate; satura ai due estremi (§2.3.2 mostra perché la saturazione è un problema per il gradiente) |
+| Sigmoide | `σ(z) = 1/(1+e^-z)` | (0, 1) | storica, usata per probabilità/gate; satura ai due estremi (§3.3.3 mostra perché la saturazione è un problema per il gradiente) |
 | Tanh | `tanh(z)` | (-1, 1) | come la sigmoide ma centrata in 0 |
 | ReLU | `max(0, z)` | [0, ∞) | non satura per z>0, economica da calcolare; oggi la base delle varianti usate nei Transformer (SwiGLU, §2.8, è un'evoluzione di ReLU con un meccanismo di gate) |
 
@@ -210,7 +210,7 @@ Questa stessa tecnica, applicata a ogni componente del Transformer (attention, s
 
 Un modello pre-addestrato ha imparato pattern generali dal suo corpus. Per specializzarlo su un compito specifico (rispondere in un certo stile, seguire istruzioni, un dominio tecnico) serve continuare l'addestramento su dati mirati: questo è il **fine-tuning**.
 
-Il fine-tuning **completo** (*full fine-tuning*) aggiorna *tutti* i pesi del modello con la stessa procedura vista in §1.4-§1.5, solo continuando da un checkpoint pre-addestrato invece che da pesi casuali. Il problema è il costo: per ogni parametro allenabile servono, oltre al peso stesso, il gradiente e lo stato dell'ottimizzatore (per AdamW, due ulteriori numeri per parametro — §2.3.4). Su un modello da miliardi di parametri, questo significa miliardi di parametri da tenere in memoria e aggiornare, anche se il compito specifico da imparare è molto più semplice del linguaggio generale appreso in pre-training.
+Il fine-tuning **completo** (*full fine-tuning*) aggiorna *tutti* i pesi del modello con la stessa procedura vista in §1.4-§1.5, solo continuando da un checkpoint pre-addestrato invece che da pesi casuali. Il problema è il costo: per ogni parametro allenabile servono, oltre al peso stesso, il gradiente e lo stato dell'ottimizzatore (per AdamW, due ulteriori numeri per parametro — §3.3.4). Su un modello da miliardi di parametri, questo significa miliardi di parametri da tenere in memoria e aggiornare, anche se il compito specifico da imparare è molto più semplice del linguaggio generale appreso in pre-training.
 
 ### L'idea di LoRA (Low-Rank Adaptation)
 
