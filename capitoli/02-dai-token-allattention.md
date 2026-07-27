@@ -61,31 +61,6 @@ Prima del Transformer (2017), tre approcci diversi hanno affrontato lo stesso pr
 
 ---
 
-### Il modello che seguiremo per tutta la guida
-
-Da qui in avanti, ogni componente viene presentato in due tempi:
-
-1. **Perché esiste** e come funziona in generale — la teoria, valida per qualunque modello
-2. **Cosa fa sui nostri numeri** — un modello giocattolo completo, che seguiamo dall'inizio alla fine
-
-Il modello giocattolo non è una semplificazione concettuale: esegue **esattamente** gli stessi passaggi di un modello da 70 miliardi di parametri. Cambiano solo le dimensioni.
-
-| | modello giocattolo | modello reale (7B) |
-|---|---|---|
-| vocabolario `V` | 12 token | 128.000 |
-| dimensione `d` | 4 | 4096 |
-| teste `h` | 2 | 32 |
-| strati `L` | 1 | 32 |
-| esperti MoE | 4 (top-2) | 64 (top-2) |
-
-**Il compito:** completare la frase `"il gatto beve"`.
-
-Ogni numero che leggerai è stato calcolato, non inventato. Se rifai i conti a mano, tornano.
-
----
-
----
-
 ## 2.2 I dati: cosa serve e in che proporzioni
 
 I modelli moderni vengono addestrati su **10¹²–10¹³ token** (migliaia di miliardi): web, libri, codice sorgente, articoli scientifici, documentazione.

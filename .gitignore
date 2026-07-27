@@ -9,3 +9,4 @@ __pycache__/
 /CLAUDE.md
 /mappa-contenuti-llm.md
 /handoff/
+/.claude/settings.local.json

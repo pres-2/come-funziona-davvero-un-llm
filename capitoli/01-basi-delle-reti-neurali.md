@@ -8,6 +8,8 @@ Prima di entrare nel Transformer vero e proprio, questa Parte copre le basi di *
 
 A differenza del resto della guida, qui non usiamo ancora il modello giocattolo a 12 token (che richiede prima tokenizzazione ed embedding, introdotti in Parte 2): gli esempi di questa Parte sono reti minuscole autosufficienti, con 1-2 neuroni, scelte apposta per essere seguibili a mano.
 
+**Come leggere §1.1-§1.3.** Non sono tre argomenti isolati: sono la stessa sfida — un piccolo compito che un neurone da solo non sa risolvere — affrontata un pezzo alla volta. Ogni volta che il pezzo attuale si scontra con un limite, il capitolo introduce esattamente il building block che serve a superarlo, e solo quello: prima un neurone singolo (e il muro contro cui sbatte), poi più neuroni in uno strato (perché un muro si supera con più rette), poi l'attivazione non lineare (perché senza, anche più strati non bastano). §1.4-§1.6 spiegano invece *come si trovano* pesi così, invece di scriverli a mano.
+
 **In questo file:**
 
 - [1.1 Il neurone artificiale](#11-il-neurone-artificiale)
@@ -53,11 +55,45 @@ Questo è **esattamente** il conto che rifaremo, su scala enormemente più grand
 *Le tre operazioni in sequenza, con i numeri dell'esempio sopra: `z = 0.5` dopo pesatura e somma, `y = 0.6225` dopo la sigmoide.*
 
 
+### La sfida che useremo in questo capitolo: XOR
+
+Un compito minuscolo, con due input binari (0 o 1) e un output binario:
+
+| x₁ | x₂ | output voluto |
+| :---: | :---: | :---: |
+| 0 | 0 | 0 |
+| 1 | 0 | 1 |
+| 0 | 1 | 1 |
+| 1 | 1 | 0 |
+
+In parole: *"1 se i due input sono diversi, 0 se sono uguali"* — la funzione logica **XOR** (or-esclusivo). È il più piccolo esempio possibile di un compito che, come vedremo fra un attimo, un singolo neurone **non può risolvere**, qualunque siano i suoi pesi. Lo useremo come banco di prova per il resto del capitolo: ogni volta che un pezzo si rivelerà insufficiente, il pezzo successivo esisterà per superare esattamente quel limite.
+
+### Un neurone singolo non basta
+
+Un neurone traccia un confine fra due regioni tramite l'equazione `z = w₁x₁ + w₂x₂ + b = 0`: una **retta** nel piano `(x₁,x₂)` (l'attivazione non cambia questo fatto, perché è monotona — schiaccia i valori ma non cambia da che parte della retta cade un punto). La domanda è: esiste una retta che lascia `(0,0)` e `(1,1)` da un lato, e `(1,0)` e `(0,1)` dall'altro?
+
+**No — e si può dimostrare, non solo constatare.** Supponiamo che pesi `w₁, w₂, b` esistano tali che `z<0` classifichi come `0` e `z>0` come `1`. Dai quattro casi:
+
+$$b < 0 \quad\text{(da } (0,0)\to 0\text{)}, \qquad w_1+b > 0, \quad w_2+b > 0 \quad\text{(da } (1,0),(0,1)\to 1\text{)}$$
+
+Sommando le ultime due: `w₁+w₂+2b > 0`, cioè `w₁+w₂ > -2b`. Ma dal quarto caso (`(1,1)→0`): `w₁+w₂+b < 0`, cioè `w₁+w₂ < -b`. Le due condizioni insieme richiedono `-2b < w₁+w₂ < -b`, il che è possibile solo se `-2b < -b`, cioè solo se `b > 0` — in contraddizione diretta con `b < 0` del primo caso. **Nessun valore di `w₁, w₂, b` soddisfa tutti e quattro i vincoli contemporaneamente.**
+
+**▸ Verifica con un tentativo concreto.** Pesi "ragionevoli" `w = (0.6, 0.6)`, `b = -0.3` (che assomiglia a un OR: si attiva se almeno un input è 1):
+
+| x₁ | x₂ | z | y = σ(z) | target | |
+| :---: | :---: | ---: | ---: | :---: | --- |
+| 0 | 0 | -0.30 | 0.4256 | 0 | ✓ (y<0.5) |
+| 1 | 0 | +0.30 | 0.5744 | 1 | ✓ |
+| 0 | 1 | +0.30 | 0.5744 | 1 | ✓ |
+| 1 | 1 | +0.90 | 0.7109 | 0 | **✗ dovrebbe essere <0.5** |
+
+Il neurone prende 3 casi su 4 — ma sbaglia sempre l'ultimo, qualunque aggiustamento si provi a fare ai pesi (è esattamente ciò che la dimostrazione sopra esclude in generale). **Serve qualcosa in più.**
+
 ---
 
 ## 1.2 Una rete a strati: il forward pass
 
-Un singolo neurone può solo tracciare un confine lineare (più l'attivazione) nello spazio degli input. Per rappresentare funzioni più complesse si mettono **più neuroni in parallelo** (uno *strato*), e poi **più strati in sequenza**: l'output di uno strato diventa l'input del successivo.
+Il muro di §1.1: un singolo neurone traccia **una sola retta**, e XOR ne richiede almeno due (una per isolare ciascuna coppia di punti). La soluzione è meccanica: si mettono **più neuroni in parallelo** (uno *strato*), ciascuno libero di imparare una propria retta, e poi si combinano i loro risultati con un neurone successivo — eventualmente impilando **più strati in sequenza**, dove l'output di uno strato diventa l'input del successivo.
 
 $$\mathbf{h} = f(W_1 \mathbf{x} + \mathbf{b}_1), \qquad y = f(\mathbf{w}_2 \cdot \mathbf{h} + b_2)$$
 
@@ -94,6 +130,31 @@ Con input `x = (2.0, 3.0)`:
 
 Questa è la stessa struttura del blocco Transformer completo (§2.9): input → trasformazioni successive → output, ciascuna trasformazione fatta di pesi appresi. Lì gli "strati" si chiamano attention e feed-forward invece di semplici strati densi, ma il principio — comporre trasformazioni semplici per costruirne una complessa — è lo stesso.
 
+### ▸ La sfida XOR, risolta
+
+Due neuroni nascosti, ciascuno con la propria retta: `h₁` riconosce "almeno un input è 1" (un OR), `h₂` riconosce "non sono entrambi 1" (un NAND). Il neurone di uscita riconosce "sia `h₁` sia `h₂` sono veri" (un AND fra i due) — e la combinazione **AND(OR, NAND)** è, punto per punto, esattamente XOR:
+
+| | `w` (input→h1) | `w` (input→h2) | `b` |
+| --- | --- | --- | ---: |
+| h1 (OR) | 10, 10 | | -5 |
+| h2 (NAND) | | -10, -10 | 15 |
+| o (AND di h1,h2) | 10, 10 (pesi da h1,h2) | | -15 |
+
+| x₁ | x₂ | h1 = σ(10x₁+10x₂-5) | h2 = σ(-10x₁-10x₂+15) | o = σ(10h1+10h2-15) | target |
+| :---: | :---: | ---: | ---: | ---: | :---: |
+| 0 | 0 | 0.0067 | 1.0000 | 0.0072 | 0 ✓ |
+| 1 | 0 | 0.9933 | 0.9933 | 0.9924 | 1 ✓ |
+| 0 | 1 | 0.9933 | 0.9933 | 0.9924 | 1 ✓ |
+| 1 | 1 | 1.0000 | 0.0067 | 0.0072 | 0 ✓ |
+
+Tutti e quattro corretti, con margine netto (`y` sempre sotto 0.01 o sopra 0.99). Questi pesi non vengono da un training: sono stati **scelti a mano** sfruttando la struttura logica del problema (OR/NAND/AND) — §1.4-§1.5 mostrano come li si troverebbe automaticamente, per un problema dove l'intuizione umana non basta a indovinarli.
+
+
+![Perché serve più di una retta: a sinistra nessuna retta separa i punti XOR; a destra due rette (una per neurone nascosto) creano una banda che isola esattamente i due casi "diversi".](../assets/diagrams/xor-rette.svg)
+
+*A sinistra, il tentativo a neurone singolo di §1.1: qualunque retta lascia sempre un punto dalla parte sbagliata. A destra, le due rette di `h1` e `h2`: la banda fra loro contiene esattamente `(1,0)` e `(0,1)`.*
+
+
 ---
 
 ## 1.3 Funzioni di attivazione
@@ -105,6 +166,17 @@ Senza attivazione (o con un'attivazione lineare `f(z)=z`), impilare strati non s
 $$y = W_2(W_1 x) = (W_2 W_1) x = W' x$$
 
 Due strati lineari collassano in un unico strato equivalente `W' = W_2 W_1`: una rete profonda "lineare" ha la stessa capacità espressiva di una a un solo strato, qualunque sia la sua profondità. La non-linearità è ciò che rende ogni strato aggiuntivo effettivamente più espressivo del precedente.
+
+**▸ Verifica sulla nostra rete XOR.** Prendiamo esattamente i pesi che in §1.2 risolvevano XOR, ma **togliamo la sigmoide** dallo strato nascosto (`h = W_1 x + b_1`, lineare, invece di `h = σ(W_1 x + b_1)`):
+
+| x₁ | x₂ | o (con σ, da §1.2) | o (senza σ, lineare) | target |
+| :---: | :---: | ---: | ---: | :---: |
+| 0 | 0 | 0.0072 | 85.00 | 0 |
+| 1 | 0 | 0.9924 | 85.00 | 1 |
+| 0 | 1 | 0.9924 | 85.00 | 1 |
+| 1 | 1 | 0.0072 | 85.00 | 0 |
+
+Senza attivazione, l'uscita è **identica per tutti e quattro gli input** — la rete non riesce nemmeno a distinguerli, figuriamoci a classificarli. Il motivo è esattamente `W' = W_2 W_1` di sopra: moltiplicando le matrici (`W_2 = [10, 10]`, `W_1` con righe `[10,10]` e `[-10,-10]`), il peso effettivo su `x` diventa `10·10 + 10·(-10) = 0` su entrambe le componenti — le due righe di `W_1`, opposte l'una all'altra, si **cancellano esattamente** una volta ricombinate linearmente. Con la sigmoide di mezzo questa cancellazione non può succedere, perché `σ` non è lineare: è esattamente il pezzo che rompe la collassabilità e rende utile avere due neuroni invece di uno.
 
 ### Le funzioni più comuni
 
@@ -125,6 +197,18 @@ Due strati lineari collassano in un unico strato equivalente `W' = W_2 W_1`: una
 | 2 | 0.8808 | 0.9640 | 2.0000 |
 
 > 💡 Sigmoide e tanh "schiacciano" ogni input in un range fisso e diventano quasi piatte per `|z|` grande (saturazione). ReLU non ha questo problema per z positivo: è una delle ragioni per cui le reti profonde moderne la preferiscono (o le sue varianti, come SwiGLU nel feed-forward del Transformer).
+
+### Oltre un solo strato nascosto: perché aggiungere ancora più strati
+
+XOR si risolve con **un solo** strato nascosto perché basta combinare due rette. Un compito reale (riconoscere un volto, capire una frase) non si lascia descrivere da due rette: servono molte più "regioni" di decisione, composte gerarchicamente — esattamente come uno strato via l'altro di un Transformer costruisce rappresentazioni via via più astratte (dai singoli token alla sintassi al significato, §2.9). Ogni strato nascosto aggiuntivo non fa altro che ripetere lo stesso schema di questo capitolo — pesa, somma, schiaccia — su ciò che lo strato precedente ha già costruito, permettendo alla rete di rappresentare funzioni via via più articolate. Quanti strati aggiungere e quanto larghi farli è una scelta pratica, discussa con le sue formule in §3.1.2.
+
+### Più di due categorie: dal sigmoide al softmax
+
+Il nostro output era **binario** (0 o 1, un solo numero schiacciato dalla sigmoide). Ma se le categorie possibili fossero più di due — non "sono diversi?" ma "quale fra V parole viene dopo?" (esattamente il compito di un LLM, §2.10) — un solo numero non basta più: serve un numero **per ciascuna categoria**, e questi numeri devono formare una distribuzione di probabilità valida (non negativi, somma 1). La **softmax** è esattamente la generalizzazione della sigmoide a più di due classi:
+
+$$\text{softmax}(\mathbf{z})_i = \frac{e^{z_i}}{\sum_j e^{z_j}}$$
+
+Con solo due classi (`z_1, z_2`), si può dimostrare che `softmax` si riduce esattamente alla sigmoide applicata alla differenza `z_1-z_2` — non è un meccanismo nuovo, è lo stesso "schiaccia in una distribuzione valida" della sigmoide, esteso da 2 a V possibilità. La derivazione completa e l'esempio numerico sul vocabolario della nostra guida sono in §2.10; qui basta sapere *perché* serve: è l'ultimo building block che manca per passare da "sì/no" a "quale, fra tante possibilità".
 
 ---
 

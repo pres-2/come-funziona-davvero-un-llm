@@ -2,9 +2,32 @@
 
 **Guida passo passo, dalla costruzione all'inferenza — spiegata da zero, matematicamente completa, con un modello giocattolo tracciato a mano dall'inizio alla fine.**
 
-Ogni capitolo alterna due registri: la **teoria** (valida per qualunque modello linguistico) e le sezioni **▸ Il nostro modello**, dove lo stesso concetto viene applicato a un LLM giocattolo — vocabolario di 12 token, `d_model = 4`, 2 teste di attention, 4 esperti MoE — seguito dall'input fino alla loss. Ogni numero è stato calcolato ed eseguito, non stimato a occhio.
-
 Il testo è diviso in **10 file**, uno per ciascuna macro-parte; ogni file raccoglie più capitoli numerati (visibili come sezioni `##` con la propria mini-TOC in cima al file).
+
+---
+
+## Il modello giocattolo
+
+Ogni capitolo alterna due registri: la **teoria** (valida per qualunque modello linguistico, in qualunque sezione di prosa) e le sezioni **`▸ Il nostro modello`**, dove lo stesso concetto viene applicato a un piccolo LLM giocattolo, seguito passo passo dall'input fino alla loss.
+
+Non è una semplificazione concettuale: il modello giocattolo esegue **esattamente** gli stessi calcoli di un modello reale — cambiano solo le dimensioni.
+
+| | modello giocattolo | modello reale (7B) |
+|---|---|---|
+| vocabolario `V` | 12 token | 128.000 |
+| dimensione `d` | 4 | 4096 |
+| teste `h` | 2 | 32 |
+| strati `L` | 1 | 32 |
+| esperti MoE | 4 (top-2) | 64 (top-2) |
+
+Il compito che il modello giocattolo segue dall'inizio alla fine, capitolo dopo capitolo, è completare la frase **"il gatto beve"**. Ogni numero che incontrerai nelle sezioni `▸ Il nostro modello` è stato calcolato eseguendo Python, non stimato a occhio: se rifai i conti a mano, tornano.
+
+## Convenzioni di scrittura
+
+- **Teoria prima, poi il nostro modello.** Ogni sezione tematica introduce prima l'intuizione a parole e la formula generale, poi la applica al modello giocattolo — mai una formula nuda senza aver spiegato a parole cosa fa e perché esiste.
+- **Nessuna scorciatoia sulla matematica.** Se un risultato ha una derivazione, la guida la mostra per intero invece di limitarsi a citarne la conclusione.
+- **Formule e diagrammi.** Le formule usano LaTeX nativo (`$$...$$` per display, `` $...$ `` inline), reso nativamente da GitHub. Tabelle e calcoli passo-passo sono Markdown GFM puro; i diagrammi con una vera struttura grafica (il blocco Transformer, il routing MoE, il flusso prefill/decode...) sono file SVG standalone in `assets/diagrams/`, non generati al volo.
+- **Rimandi incrociati.** In prosa si usa sempre `§Parte.Capitolo` (es. `§2.6`) o "capitolo X.Y", mai un numero nudo — permette di seguire una derivazione attraverso più capitoli senza perdere il filo, ed è ciò che rende la guida navigabile anche leggendola fuori ordine.
 
 ---
 
@@ -56,13 +79,11 @@ Ogni file inizia con una mini-TOC che linka direttamente ai capitoli che contien
 │   ├── 08-valutazione-limiti-e-glossario.md
 │   └── 09-rag-e-peft.md
 └── assets/
-    └── diagrams/                14 diagrammi SVG standalone, colori fissi
+    └── diagrams/                19 diagrammi SVG standalone, colori fissi
         ├── scatola-nera.svg
         ├── blocco-transformer.svg
         └── ...
 ```
-
-Le formule matematiche usano la sintassi LaTeX (`$$...$$` per display, `` $...$ `` inline), renderizzata nativamente da GitHub. Tabelle, calcoli passo-passo e diagrammi di flusso sono Markdown puro (GFM); i diagrammi strutturali (il blocco Transformer, MoE, il flusso prefill/decode, i parallelismi, ecc.) sono file SVG standalone in `assets/diagrams/`.
 
 ## Licenza
 
